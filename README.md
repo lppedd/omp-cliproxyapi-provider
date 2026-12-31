@@ -15,6 +15,7 @@ tier, request pausing, catalog refresh, and an elapsed/TPS footer.
 | --- | --- |
 | Dynamic catalog | Models from `/v1/models` register as `cliproxyapi/<slug>`; hidden CPA models are skipped, and prices come from [models.dev](https://models.dev), or else from omp's catalog. |
 | Native protocols | Claude and Gemini models use their own protocols instead of a translation, so their thinking reaches the next request complete. |
+| omp gateway | Works in `omp auth-gateway`, which notices new models and a later login by itself. |
 | Login flow | `/login CLIProxyAPI` prompts for the base URL and API key, validates them against the models endpoint, then persists and registers them. |
 | Fast mode | `/cpa-fast [on\|off\|status]` injects `service_tier: "priority"` — only for models whose CPA catalog entry advertises a service tier. |
 | Pause | `/cpa-continue` releases omp's process pause gate; `/pause` (omp built-in) engages it. Both mirror to `cliproxyapi.json`. |
@@ -104,6 +105,34 @@ Environment overrides, highest precedence first:
 forms normalize to the `…/backend-api/` inference root with the models catalog at
 `…/v1/models`. Claude and Gemini use `…/v1/messages` and `…/v1beta/` next to it, so a
 reverse proxy in front of CPA must let these paths through too.
+
+### In omp's gateway
+
+`omp auth-gateway` offers the models to other programs, such as VS Code. This needs omp
+19.8.12 or newer, because both the broker and the gateway have to load the plugin. Turn
+this on in `~/.omp/agent/config.yml`:
+
+```yaml
+auth:
+  broker:
+    extensions: true
+  gateway:
+    extensions: true
+```
+
+Then restart both, and log in on the computer that runs the broker:
+
+```bash
+omp auth-broker login cliproxyapi
+```
+
+The gateway only offers the models of providers with such a login. A key in
+`cliproxyapi.json` or in the environment isn't enough. If the gateway runs on another
+computer than the broker, it also needs `CLIPROXYAPI_BASE_URL` or its own
+`cliproxyapi.json` with the `baseUrl`, because the login only gives it the key.
+
+A login is noticed within seconds. New models of CPA appear within about two hours, which
+is how long omp keeps a model list, or after a restart of the gateway.
 
 ## Commands
 

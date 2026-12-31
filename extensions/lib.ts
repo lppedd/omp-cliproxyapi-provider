@@ -39,7 +39,7 @@ export const CONFIG_FILE_NAME = "cliproxyapi.json";
 export const MODELS_CACHE_FILE_NAME = "cliproxyapi-models.json";
 export const CLIENT_VERSION = "omp";
 export const MODELS_REQUEST_TIMEOUT_MS = 60_000;
-/** Short, because the models are useful without their limits. */
+/** Shorter than the 15 seconds that omp waits for `fetchDynamicModels`. */
 export const LIMITS_REQUEST_TIMEOUT_MS = 5_000;
 
 /** Keep login credentials effectively permanent; reconfigure via /login. */

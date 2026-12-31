@@ -1,5 +1,15 @@
-import { describe, expect, test } from "bun:test";
-import { FastState, ModelRefreshCoordinator } from "../extensions/provider.ts";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import type { ProviderConfig } from "@oh-my-pi/pi-coding-agent";
+import { saveConfigFile } from "../extensions/lib.ts";
+import {
+	FastState,
+	ModelRefreshCoordinator,
+	type RegistrationTarget,
+	registerCliproxyProvider,
+} from "../extensions/provider.ts";
 import { computeElapsedMs, isPrimaryUiSession } from "../extensions/tps.ts";
 
 describe("FastState", () => {
@@ -89,5 +99,72 @@ describe("tps run accounting", () => {
 				pause,
 			}),
 		).toBe(0);
+	});
+});
+
+describe("registerCliproxyProvider", () => {
+	let dir: string;
+
+	beforeEach(() => {
+		dir = mkdtempSync(join(tmpdir(), "cliproxyapi-provider-"));
+		// Fresh prices, so that no test asks models.dev for them.
+		mkdirSync(join(dir, "tmp"));
+		const prices = { timestamp: Date.now(), providers: { none: { models: {} } } };
+		writeFileSync(join(dir, "tmp", "models-dev-cache.json"), JSON.stringify(prices));
+		delete process.env.CLIPROXYAPI_API_KEY;
+		delete process.env.CLIPROXYAPI_BASE_URL;
+	});
+
+	afterEach(() => {
+		rmSync(dir, { recursive: true, force: true });
+	});
+
+	function register(options: Partial<Parameters<typeof registerCliproxyProvider>[1]> = {}): ProviderConfig {
+		let registered: ProviderConfig | undefined;
+		const target = {
+			pi: {
+				unregisterProvider: () => {},
+				registerProvider: (_id: string, config: ProviderConfig) => {
+					registered = config;
+				},
+			},
+			agentDir: dir,
+			providerId: "cliproxyapi",
+			providerName: "CLIProxyAPI",
+			fastState: new FastState(false),
+			refreshCoordinator: new ModelRefreshCoordinator(),
+		} as unknown as RegistrationTarget;
+		registerCliproxyProvider(target, { baseUrlInput: "http://127.0.0.1:1", ...options });
+		return registered!;
+	}
+
+	test("has an address of its own only next to static models, because omp would prefer it to theirs", () => {
+		expect(register().baseUrl).toBeUndefined();
+		const model = { id: "a", baseUrl: "http://127.0.0.1:1/v1beta" } as never;
+		expect(register({ models: [model] }).baseUrl).toBe("http://127.0.0.1:1/backend-api/");
+	});
+
+	test("lists the current models of the address that a later login in another process has saved", async () => {
+		const config = register();
+		let slug = "claude-opus-5-6";
+		using server = Bun.serve({
+			port: 0,
+			fetch: (request) =>
+				request.headers.get("authorization") === "Bearer broker-key"
+					? Response.json({ models: request.url.includes("/v1beta/") ? [] : [{ slug }] })
+					: new Response("", { status: 401 }),
+		});
+		saveConfigFile(dir, { baseUrl: server.url.origin });
+
+		const first = await config.fetchDynamicModels!("broker-key");
+		expect(first).toMatchObject([{ id: slug, api: "anthropic-messages", baseUrl: server.url.origin }]);
+
+		slug = "gemini-3.5-flash";
+		const second = await config.fetchDynamicModels!("broker-key");
+		expect(second.map((model) => model.id)).toEqual([slug]);
+	});
+
+	test("lists nothing without a login or a key", async () => {
+		expect(await register().fetchDynamicModels!(undefined)).toEqual([]);
 	});
 });

@@ -14,6 +14,7 @@ provider，并附带 Fast 模式优先级档位、请求暂停、目录刷新，
 | --- | --- |
 | 动态目录 | 来自 `/v1/models` 的模型注册为 `cliproxyapi/<slug>`；CPA 标记为隐藏的模型会被跳过，价格取自 [models.dev](https://models.dev)，查不到时取自 omp 自带目录。 |
 | 原生协议 | Claude 与 Gemini 模型使用各自的原生协议，不经转换，因此思考内容会完整地带入下一次请求。 |
+| omp gateway | 可用于 `omp auth-gateway`；网关会自动发现新模型以及之后的登录。 |
 | 登录流程 | `/login CLIProxyAPI` 依次提示 base URL 与 API key，向 models 端点校验，然后持久化并注册。 |
 | Fast 模式 | `/cpa-fast [on\|off\|status]` 注入 `service_tier: "priority"` —— 仅对 CPA 目录中确实声明了该档位的模型生效。 |
 | 暂停 | `/cpa-continue` 释放 omp 的进程级暂停门控；`/pause`（omp 内置）启用之。两者都会同步到 `cliproxyapi.json`。 |
@@ -106,6 +107,33 @@ omp
 形式都会归一化为 `…/backend-api/` 推理根路径，模型目录位于 `…/v1/models`。Claude 与
 Gemini 使用同级的 `…/v1/messages` 与 `…/v1beta/`，因此 CPA 前面的反向代理也必须放行
 这些路径。
+
+### 在 omp 网关中使用
+
+`omp auth-gateway` 可以把模型提供给其他程序，例如 VS Code。这需要 omp 19.8.12 或更新
+版本，因为 broker 与 gateway 都必须加载本插件。请在 `~/.omp/agent/config.yml` 中开启：
+
+```yaml
+auth:
+  broker:
+    extensions: true
+  gateway:
+    extensions: true
+```
+
+然后重启两者，并在运行 broker 的电脑上登录：
+
+```bash
+omp auth-broker login cliproxyapi
+```
+
+网关只提供拥有此类登录的 provider 的模型，仅在 `cliproxyapi.json` 或环境变量中配置密钥
+是不够的。如果 gateway 与 broker 不在同一台电脑上，gateway 还需要
+`CLIPROXYAPI_BASE_URL`，或自己的带有 `baseUrl` 的 `cliproxyapi.json`，因为登录信息只会
+带来密钥。
+
+登录会在数秒内被发现。CPA 的新模型会在约两小时内出现（omp 保留模型列表的时长），或在
+重启网关后出现。
 
 ## 命令
 

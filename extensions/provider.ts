@@ -21,6 +21,7 @@ import {
 	loadConfigFile,
 	type MappedModels,
 	type OmpProviderModel,
+	resolveConnection,
 	resolveEndpoints,
 	resolveMappedModels,
 	saveConfigFile,
@@ -246,6 +247,10 @@ export async function refreshAndRegister(
 /**
  * Register or re-register the provider.
  *
+ * Every model has the address for its own protocol. A `baseUrl` of the provider
+ * is only allowed next to static models: without them, omp would put it in place
+ * of the addresses that `fetchDynamicModels` returns.
+ *
  * `api` must be the built-in codex id: `registerCustomApi` reserves built-in
  * names, and a custom id whose `streamSimple` delegates back to pi-ai's
  * dispatcher resolves to itself and overflows the stack.
@@ -254,19 +259,45 @@ export function registerCliproxyProvider(
 	target: RegistrationTarget,
 	options: { baseUrlInput: string; apiKey?: string; models?: readonly CliproxyProviderModel[] },
 ): void {
-	const endpoints = resolveEndpoints(options.baseUrlInput);
 	const config: ProviderConfig = {
-		baseUrl: endpoints.inferenceBaseUrl,
 		api: CODEX_API,
 		oauth: createOAuthHandlers(target),
+		fetchDynamicModels: (apiKey) => fetchCurrentModels(target, apiKey),
 		...(options.apiKey ? { apiKey: options.apiKey } : {}),
-		...(options.models && options.models.length > 0 ? { models: [...options.models] } : {}),
+		...(options.models && options.models.length > 0
+			? { baseUrl: resolveEndpoints(options.baseUrlInput).inferenceBaseUrl, models: [...options.models] }
+			: {}),
 	};
 
 	// Replace any previous registration so an earlier ambient apiKey cannot linger
 	// through registerProvider's merge semantics and mask a stored login.
 	target.pi.unregisterProvider(target.providerId);
 	target.pi.registerProvider(target.providerId, config);
+}
+
+/**
+ * The models as CPA lists them now, for `fetchDynamicModels`.
+ *
+ * omp's gateway takes an extension's registrations only while it starts. It
+ * would never notice a model that CPA gets later, or a `/login` that happens
+ * while it runs. But it calls this function every two hours, and at once when a
+ * login changes. The login may have happened in another process, so the address
+ * is read again each time.
+ */
+async function fetchCurrentModels(
+	target: RegistrationTarget,
+	apiKey: string | undefined,
+): Promise<CliproxyProviderModel[]> {
+	const stored = readStoredConnection(target.agentDir, target.providerId);
+	const connection = resolveConnection(target.agentDir, apiKey ? { ...stored, apiKey } : stored);
+	if (!connection) return [];
+
+	const result = await loadCatalog(target, {
+		baseUrlInput: connection.baseUrlInput,
+		apiKey: apiKey ?? connection.apiKey,
+		forceRefresh: true,
+	});
+	return result?.loaded.models ?? [];
 }
 
 /**
