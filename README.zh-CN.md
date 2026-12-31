@@ -24,8 +24,12 @@ provider，并附带 Fast 模式优先级档位、请求暂停、目录刷新，
 ## 安装
 
 ```bash
-omp plugin install omp-cliproxyapi-provider
+omp plugin install github:lppedd/omp-cliproxyapi-provider
 ```
+
+npm 上的 `omp-cliproxyapi-provider` 是
+[2wchuang 的原版](https://github.com/2wchuang/omp-cliproxyapi-provider)，本仓库是它的
+fork。原版对所有模型都使用 codex 协议。
 
 也可以手动解包到 `~/.omp/plugins/node_modules/omp-cliproxyapi-provider/`（这正是
 `omp plugin install` 的目标目录，注意路径是 `~/.omp/plugins`，**不在** `agent/` 下）。

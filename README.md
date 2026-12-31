@@ -25,8 +25,12 @@ tier, request pausing, catalog refresh, and an elapsed/TPS footer.
 ## Install
 
 ```bash
-omp plugin install omp-cliproxyapi-provider
+omp plugin install github:lppedd/omp-cliproxyapi-provider
 ```
+
+The package `omp-cliproxyapi-provider` on npm is
+[2wchuang's original](https://github.com/2wchuang/omp-cliproxyapi-provider), of which this
+repository is a fork. It uses the codex protocol for all models.
 
 Or unpack the package into `~/.omp/plugins/node_modules/omp-cliproxyapi-provider/` (the
 directory `omp plugin install` targets — note this is `~/.omp/plugins`, not under
