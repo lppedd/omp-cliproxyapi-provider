@@ -110,7 +110,8 @@ omp
 `baseUrl` 接受 `host:port`、`http(s)://host:port`、`…/v1`、`…/backend-api` 等形式；所有
 形式都会归一化为 `…/backend-api/` 推理根路径，模型目录位于 `…/v1/models`。Claude 使用
 同级的 `…/v1/messages`，Gemini 使用 `…/v1beta/`，除 GPT 与这两者之外的模型使用
-`…/v1/responses`，因此 CPA 前面的反向代理也必须放行这些路径。
+`…/v1/responses`（GitHub Copilot 的 GPT 模型也使用它），因此 CPA 前面的反向代理也必须
+放行这些路径。
 
 ### 在 omp 网关中使用
 
@@ -172,10 +173,11 @@ omp 自带的 `/fast` 会为 omp 分类器判定为 OpenAI 的模型设置 `serv
 ## 行为说明
 
 - **线协议。** Claude 使用 `anthropic-messages`，Gemini 使用 `google-generative-ai`，GPT
-  使用 `openai-codex-responses`，其他模型使用 `openai-responses`。CPA 能从 codex 协议转换
-  到所有协议，但会丢掉两个相邻 Claude 思考块中的第一个。模型按名称识别，带有 CPA 前缀
-  （`team/claude-opus-5-6`）或别名时同样有效。这些都是 omp 内置的 API，因此不自带传输层。
-  omp 能容忍非 JWT 的 CPA 密钥，所以无需给依赖打补丁。
+  使用 `openai-codex-responses`，其他模型使用 `openai-responses`，包括 GitHub Copilot 的
+  GPT 模型（`copilot/gpt-6.2-sol`）。CPA 能从 codex 协议转换到所有协议，但会丢掉两个相邻
+  Claude 思考块中的第一个。模型按名称识别，带有 CPA 前缀（`team/claude-opus-5-6`）或别名时
+  同样有效。这些都是 omp 内置的 API，因此不自带传输层。omp 能容忍非 JWT 的 CPA 密钥，所以
+  无需给依赖打补丁。
 - **Grok、Kimi 及其他厂商。** 使用 `openai-responses` 时，它们的思考内容会完整地带入下一次
   请求，在 CPA 中以 OpenAI 兼容方式添加的服务也是如此，CPA 会为其转换成 Chat
   Completions。而 codex 协议会以 `developer` 角色发送系统提示，部分服务会拒绝该角色。omp
@@ -187,7 +189,8 @@ omp 自带的 `/fast` 会为 omp 分类器判定为 OpenAI 的模型设置 `serv
   对应档位，会被丢弃。对于 Claude 与 Gemini，等级及其发送方式取自 omp 自带目录，包括
   旧模型的 token 预算。如果模型比该目录更新，则使用 CPA 给出的等级。
 - **上限。** GPT 的上下文窗口取自 CPA 的 codex 目录。对于其他模型，该目录常常只是重复
-  GPT 模型的数值，因此其上限取自 CPA 的 `/v1beta/models`，否则取自 omp 自带目录。
+  GPT 模型的数值，而对于 Copilot 的 GPT 模型则是 ChatGPT 登录的数值，因此其上限取自 CPA 的
+  `/v1beta/models`，否则取自 omp 自带目录。
 - **启动。** 缓存的目录会立即发布，并在后台刷新，因此 CPA 不可达时不会拖慢 omp 启动。
   缓存同时以 base URL 与推理 URL 为键，所以更改 `baseUrl` 会使其失效。
 - **压缩。** omp 使用自身的阈值进行上下文压缩（`contextWindow − max(15%, 16384)`），

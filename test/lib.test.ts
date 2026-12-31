@@ -159,7 +159,7 @@ describe("toOmpModel", () => {
 		expect(toOmpModel({ slug: "a", input_modalities: ["image"] }, context)?.input).toEqual(["text", "image"]);
 	});
 
-	test("sends Claude and Gemini over their own protocols, GPT over the codex one, others over Responses", () => {
+	test("sends Claude and Gemini over their own protocols, GPT over the codex one, Copilot's GPT and others over Responses", () => {
 		const route = (slug: string, display_name?: string) => {
 			const mapped = toOmpModel({ slug, display_name }, context);
 			return [mapped?.api, mapped?.baseUrl];
@@ -178,6 +178,11 @@ describe("toOmpModel", () => {
 		for (const slug of ["grok-4.7", "muse-wonder-1.0", "kimi-k2.5", "glm-5.3", "team/deepseek-v4", "gpt-oss-120b"]) {
 			expect(route(slug)).toEqual(responses);
 		}
+
+		expect(route("devin/gpt-6-2-sol")).toEqual(codex);
+		expect(route("copilot/gpt-6.2-sol", "GPT-6.2 Sol")).toEqual(responses);
+		expect(route("team/copilot/gpt-6.2-sol")).toEqual(responses);
+		expect(route("copilot/claude-opus-5.6")).toEqual(claude);
 
 		// CPA displays an alias under its upstream id.
 		expect(route("my-opus", "claude-opus-5-6")).toEqual(claude);
@@ -245,6 +250,14 @@ describe("toOmpModel", () => {
 			{ ...context, limits },
 		);
 		expect(gpt).toMatchObject({ contextWindow: 500000, maxContextWindow: 872000, maxTokens: 128000 });
+
+		// Copilot allows less than a ChatGPT login.
+		const copilot = toOmpModel(
+			{ slug: "copilot/gpt-6.2-sol", context_window: 500000, max_context_window: 872000 },
+			{ ...context, limits: new Map([["copilot/gpt-6.2-sol", { input: 272000, output: 128000 }]]) },
+		);
+		expect(copilot).toMatchObject({ contextWindow: 272000, maxTokens: 128000 });
+		expect(copilot?.maxContextWindow).toBeUndefined();
 	});
 
 	test("takes the limits from omp's catalog if CPA has none for the model", () => {

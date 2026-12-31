@@ -31,6 +31,9 @@ export const CODEX_API = "openai-codex-responses" as const;
  * OpenAI-compatible services, although some of them refuse it, such as Z.AI's.
  * Such a request also has data that is only meant for Codex. And for Grok, the
  * key of the prompt cache changes whenever omp restarts.
+ *
+ * GitHub Copilot's GPT models use it too, because CPA would pass the data for Codex
+ * on to Copilot, where it doesn't belong.
  */
 export const RESPONSES_API = "openai-responses" as const;
 
@@ -52,12 +55,20 @@ const NATIVE_PROTOCOLS: readonly NativeProtocol[] = [
 /** The open gpt-oss models aren't served by Codex, but by other vendors. */
 const GPT_PATTERN = /^(?:gpt-(?!oss)|chatgpt-|codex-|o\d)/i;
 
+/** Whether GitHub Copilot serves the model. CPA lists those as `copilot/gpt-6.2-sol`. */
+function isCopilotModel(id: string): boolean {
+	return id.split("/").slice(0, -1).includes("copilot");
+}
+
 export interface ModelRoute {
 	api: Api;
 	baseUrl: string;
 	/** Whether the model uses the protocol of its vendor, Claude's or Gemini's. */
 	isNative: boolean;
-	/** Whether CPA's codex catalog describes this model itself, instead of filling in a template. */
+	/**
+	 * Whether CPA's codex catalog describes this model itself, instead of filling in a
+	 * template. For GitHub Copilot's GPT models, it has the limits of a ChatGPT login.
+	 */
 	isGpt: boolean;
 	/** The entry of omp's catalog for the same model at its vendor. */
 	vendorModel?: Model<Api>;
@@ -103,10 +114,11 @@ export function routeModel(id: string, displayName: string | undefined, inferenc
 	const gptId = candidates.find((candidate) => GPT_PATTERN.test(candidate));
 	const upstreamId = gptId ?? candidates[candidates.length - 1]!;
 	const vendorModel = gptId ? findVendorModel(["openai-codex", "openai"], gptId) : undefined;
+	const isGpt = gptId !== undefined && !isCopilotModel(id);
 	return {
-		...(gptId ? { api: CODEX_API, baseUrl: inferenceBaseUrl } : { api: RESPONSES_API, baseUrl: `${root}/v1` }),
+		...(isGpt ? { api: CODEX_API, baseUrl: inferenceBaseUrl } : { api: RESPONSES_API, baseUrl: `${root}/v1` }),
 		isNative: false,
-		isGpt: gptId !== undefined,
+		isGpt,
 		vendorModel,
 		reference: vendorModel ?? resolveModelReference(upstreamId, getBundledModelReferenceIndex()),
 		upstreamId,

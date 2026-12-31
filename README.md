@@ -108,8 +108,8 @@ Environment overrides, highest precedence first:
 `baseUrl` accepts `host:port`, `http(s)://host:port`, `…/v1`, or `…/backend-api`; all
 forms normalize to the `…/backend-api/` inference root with the models catalog at
 `…/v1/models`. Next to it, Claude uses `…/v1/messages`, Gemini `…/v1beta/`, and all others
-except GPT `…/v1/responses`. So a reverse proxy in front of CPA must let these paths
-through too.
+`…/v1/responses`, except GPT models that aren't from GitHub Copilot. So a reverse proxy in
+front of CPA must let these paths through too.
 
 ### In omp's gateway
 
@@ -174,9 +174,10 @@ stream finishes before the run stops.
 ## Behavior notes
 
 - **Wire protocol.** `anthropic-messages` for Claude, `google-generative-ai` for Gemini,
-  `openai-codex-responses` for GPT, and `openai-responses` for everything else. CPA can
-  translate all of them from the codex protocol, but then it drops the first of two Claude
-  thinking blocks in a row. A model is recognized by its name, also behind a CPA prefix
+  `openai-codex-responses` for GPT, and `openai-responses` for everything else, including
+  the GPT models of GitHub Copilot (`copilot/gpt-6.2-sol`). CPA can translate all of them
+  from the codex protocol, but then it drops the first of two Claude thinking blocks in a
+  row. A model is recognized by its name, also behind a CPA prefix
   (`team/claude-opus-5-6`) or an alias. The APIs are omp's own, so there is no custom
   transport. omp tolerates non-JWT CPA keys, so no source patching is needed.
 - **Grok, Kimi and other vendors.** With `openai-responses`, their thinking reaches the
@@ -193,8 +194,9 @@ stream finishes before the run stops.
   to send them, including the token budgets of older models. If a model is newer than the
   catalog, the levels are those of CPA.
 - **Limits.** The context windows of GPT are those of CPA's codex catalog. For other
-  models, that catalog often repeats the numbers of a GPT model, so their limits come from
-  CPA's `/v1beta/models`, or else from omp's catalog.
+  models, that catalog often repeats the numbers of a GPT model, and for Copilot's GPT
+  models it has those of a ChatGPT login. So their limits come from CPA's
+  `/v1beta/models`, or else from omp's catalog.
 - **Startup.** A cached catalog is published immediately and refreshed in the
   background, so an unreachable CPA never delays omp's startup. The cache is keyed by
   both the base URL and the inference URL, so changing `baseUrl` invalidates it.
