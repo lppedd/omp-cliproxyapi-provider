@@ -108,9 +108,9 @@ omp
 | `CLIPROXYAPI_CLIENT_VERSION` | 发送给 `/v1/models` 的 `client_version`（默认 `omp`），用于拒绝该值的部署。 |
 
 `baseUrl` 接受 `host:port`、`http(s)://host:port`、`…/v1`、`…/backend-api` 等形式；所有
-形式都会归一化为 `…/backend-api/` 推理根路径，模型目录位于 `…/v1/models`。Claude 与
-Gemini 使用同级的 `…/v1/messages` 与 `…/v1beta/`，因此 CPA 前面的反向代理也必须放行
-这些路径。
+形式都会归一化为 `…/backend-api/` 推理根路径，模型目录位于 `…/v1/models`。Claude 使用
+同级的 `…/v1/messages`，Gemini 使用 `…/v1beta/`，除 GPT 与这两者之外的模型使用
+`…/v1/responses`，因此 CPA 前面的反向代理也必须放行这些路径。
 
 ### 在 omp 网关中使用
 
@@ -171,14 +171,18 @@ omp 自带的 `/fast` 会为 omp 分类器判定为 OpenAI 的模型设置 `serv
 
 ## 行为说明
 
-- **线协议。** 每个模型使用其厂商的协议：Claude 使用 `anthropic-messages`，Gemini 使用
-  `google-generative-ai`，GPT 及其他模型使用 `openai-codex-responses`。CPA 能从 codex
-  协议转换到所有协议，但会丢掉两个相邻 Claude 思考块中的第一个。模型按名称识别，带有
-  CPA 前缀（`team/claude-opus-5-6`）或别名时同样有效。这些都是 omp 内置的 API，因此不
-  自带传输层。omp 能容忍非 JWT 的 CPA 密钥，所以无需给依赖打补丁。
+- **线协议。** Claude 使用 `anthropic-messages`，Gemini 使用 `google-generative-ai`，GPT
+  使用 `openai-codex-responses`，其他模型使用 `openai-responses`。CPA 能从 codex 协议转换
+  到所有协议，但会丢掉两个相邻 Claude 思考块中的第一个。模型按名称识别，带有 CPA 前缀
+  （`team/claude-opus-5-6`）或别名时同样有效。这些都是 omp 内置的 API，因此不自带传输层。
+  omp 能容忍非 JWT 的 CPA 密钥，所以无需给依赖打补丁。
+- **Grok、Kimi 及其他厂商。** 使用 `openai-responses` 时，它们的思考内容会完整地带入下一次
+  请求，在 CPA 中以 OpenAI 兼容方式添加的服务也是如此，CPA 会为其转换成 Chat
+  Completions。而 codex 协议会以 `developer` 角色发送系统提示，部分服务会拒绝该角色。omp
+  不会为这些模型发送输出上限，因为它所知的上限往往只是猜测。
 - **Claude 请求。** 对所有使用 Anthropic 协议的自定义 provider，omp 都会让请求看起来像
   来自 Claude Code：系统提示中带有其身份，工具名前带有前缀。
-- **思考等级。** 对于 GPT 及其他使用 codex 协议的模型，CPA 的
+- **思考等级。** 对于除 Claude 与 Gemini 之外的所有模型，CPA 的
   `low|medium|high|xhigh|max` 映射到 omp 的 effort 阶梯；CPA 的 `ultra` 在 omp 中没有
   对应档位，会被丢弃。对于 Claude 与 Gemini，等级及其发送方式取自 omp 自带目录，包括
   旧模型的 token 预算。如果模型比该目录更新，则使用 CPA 给出的等级。

@@ -107,8 +107,9 @@ Environment overrides, highest precedence first:
 
 `baseUrl` accepts `host:port`, `http(s)://host:port`, `…/v1`, or `…/backend-api`; all
 forms normalize to the `…/backend-api/` inference root with the models catalog at
-`…/v1/models`. Claude and Gemini use `…/v1/messages` and `…/v1beta/` next to it, so a
-reverse proxy in front of CPA must let these paths through too.
+`…/v1/models`. Next to it, Claude uses `…/v1/messages`, Gemini `…/v1beta/`, and all others
+except GPT `…/v1/responses`. So a reverse proxy in front of CPA must let these paths
+through too.
 
 ### In omp's gateway
 
@@ -172,17 +173,21 @@ stream finishes before the run stops.
 
 ## Behavior notes
 
-- **Wire protocol.** Each model uses the protocol of its vendor: `anthropic-messages` for
-  Claude, `google-generative-ai` for Gemini, and `openai-codex-responses` for GPT and
-  everything else. CPA can translate all of them from the codex protocol, but then it
-  drops the first of two Claude thinking blocks in a row. A model is recognized by its
-  name, also behind a CPA prefix (`team/claude-opus-5-6`) or an alias. The APIs are omp's
-  own, so there is no custom transport. omp tolerates non-JWT CPA keys, so no source
-  patching is needed.
+- **Wire protocol.** `anthropic-messages` for Claude, `google-generative-ai` for Gemini,
+  `openai-codex-responses` for GPT, and `openai-responses` for everything else. CPA can
+  translate all of them from the codex protocol, but then it drops the first of two Claude
+  thinking blocks in a row. A model is recognized by its name, also behind a CPA prefix
+  (`team/claude-opus-5-6`) or an alias. The APIs are omp's own, so there is no custom
+  transport. omp tolerates non-JWT CPA keys, so no source patching is needed.
+- **Grok, Kimi and other vendors.** With `openai-responses`, their thinking reaches the
+  next request complete, also for services that you add to CPA as OpenAI-compatible. For
+  those, CPA translates it to Chat Completions. The codex protocol would send them the
+  system prompt with the role `developer`, which some refuse. omp sends no output limit
+  for these models, because the one it knows is often a guess.
 - **Claude requests.** omp makes them look like those of Claude Code for every custom
   provider with the Anthropic protocol: with its identity in the system prompt, and with
   a prefix in front of tool names.
-- **Thinking levels.** For GPT and other models on the codex protocol, CPA's
+- **Thinking levels.** For all models except Claude and Gemini, CPA's
   `low|medium|high|xhigh|max` map onto omp's effort ladder. CPA's `ultra` has no omp
   equivalent and is dropped. For Claude and Gemini, omp's catalog has the levels and how
   to send them, including the token budgets of older models. If a model is newer than the

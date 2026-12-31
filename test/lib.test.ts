@@ -159,7 +159,7 @@ describe("toOmpModel", () => {
 		expect(toOmpModel({ slug: "a", input_modalities: ["image"] }, context)?.input).toEqual(["text", "image"]);
 	});
 
-	test("sends Claude and Gemini over their own protocols, everything else over the codex one", () => {
+	test("sends Claude and Gemini over their own protocols, GPT over the codex one, others over Responses", () => {
 		const route = (slug: string, display_name?: string) => {
 			const mapped = toOmpModel({ slug, display_name }, context);
 			return [mapped?.api, mapped?.baseUrl];
@@ -167,15 +167,35 @@ describe("toOmpModel", () => {
 		const claude = ["anthropic-messages", "https://cpa.example.com/sub"];
 		const gemini = ["google-generative-ai", "https://cpa.example.com/sub/v1beta"];
 		const codex = ["openai-codex-responses", "https://cpa.example.com/sub/backend-api/"];
+		const responses = ["openai-responses", "https://cpa.example.com/sub/v1"];
 
 		expect(route("claude-opus-5-6", "Claude Opus 5.6")).toEqual(claude);
 		expect(route("team/claude-opus-5-6")).toEqual(claude);
 		expect(route("gemini-3.5-flash")).toEqual(gemini);
 		expect(route("gpt-6.1-terra")).toEqual(codex);
-		expect(route("kimi-k2.5")).toEqual(codex);
+		expect(route("team/gpt-6.1-terra")).toEqual(codex);
+
+		for (const slug of ["grok-4.7", "muse-wonder-1.0", "kimi-k2.5", "glm-5.3", "team/deepseek-v4", "gpt-oss-120b"]) {
+			expect(route(slug)).toEqual(responses);
+		}
+
 		// CPA displays an alias under its upstream id.
 		expect(route("my-opus", "claude-opus-5-6")).toEqual(claude);
 		expect(route("team/my-flash", "gemini-3.5-flash")).toEqual(gemini);
+		expect(route("my-grok", "grok-4.7")).toEqual(responses);
+	});
+
+	test("leaves out the output limit only where it is a guess", () => {
+		const omitted = (slug: string) => toOmpModel({ slug }, context)?.omitMaxOutputTokens;
+		expect(omitted("glm-5.3")).toBe(true);
+		expect(omitted("claude-opus-5-6")).toBeUndefined();
+		expect(omitted("gpt-6.1-terra")).toBeUndefined();
+	});
+
+	test("takes the efforts from CPA for models on the usual Responses protocol", () => {
+		const mapped = toOmpModel({ slug: "kimi-k3", supported_reasoning_levels: ["low", "high", "max"] }, context);
+		expect(mapped?.thinking?.mode).toBe("effort");
+		expect(mapped?.thinking?.efforts.map(String)).toEqual(["low", "high", "max"]);
 	});
 
 	test("shows an alias under its own name instead of its upstream id", () => {

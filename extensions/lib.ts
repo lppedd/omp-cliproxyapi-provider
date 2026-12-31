@@ -10,13 +10,13 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type Api, THINKING_EFFORTS, type ThinkingConfig } from "@oh-my-pi/pi-ai";
-import { CODEX_API, completeCost, isModelId, nativeThinking, type ProviderCost, routeModel } from "./protocol.ts";
+import { completeCost, isModelId, nativeThinking, type ProviderCost, RESPONSES_API, routeModel } from "./protocol.ts";
 
 /** A single model definition accepted by `pi.registerProvider()`. */
 export interface OmpProviderModel {
 	id: string;
 	name: string;
-	/** Claude and Gemini use their own protocols, everything else the codex one. */
+	/** Claude and Gemini use their own protocols, GPT the codex one, everything else the usual Responses one. */
 	api: Api;
 	/** Each protocol has its own path on CPA. */
 	baseUrl: string;
@@ -30,6 +30,8 @@ export interface OmpProviderModel {
 	/** The larger window that GPT models have if omp's `extendedContext` is on. */
 	maxContextWindow?: number;
 	maxTokens: number;
+	/** Keeps omp from sending `maxTokens` with each request. */
+	omitMaxOutputTokens?: boolean;
 }
 
 export const DEFAULT_PROVIDER_ID = "cliproxyapi";
@@ -124,7 +126,7 @@ export interface ModelsCacheFile extends MappedModels {
 }
 
 /** Raised when the shape of the cached models changes, so that an update never reuses older ones. */
-export const MODELS_CACHE_VERSION = 2;
+export const MODELS_CACHE_VERSION = 3;
 
 interface ModelsDevCostPayload {
 	input?: unknown;
@@ -426,7 +428,7 @@ function mapEfforts(efforts: string[]): ThinkingConfig["efforts"] {
 }
 
 /**
- * Map CPA reasoning levels onto omp's `ThinkingConfig` for the codex protocol.
+ * Map CPA reasoning levels onto omp's `ThinkingConfig` for both Responses protocols.
  *
  * An empty result means the model's effort cannot be steered, which omp encodes
  * as `thinking: undefined` rather than an empty ladder.
@@ -508,7 +510,7 @@ export function toOmpModel(model: CodexClientModel, context: ModelMappingContext
 
 	// An empty list means that the model thinks with a token budget. If CPA knows of no thinking at all, the list has
 	// the levels of the GPT template instead, so for Claude and Gemini omp's catalog has the last word.
-	const isNative = route.api !== CODEX_API;
+	const { isNative } = route;
 	const hasBudget = Array.isArray(model.supported_reasoning_levels) && model.supported_reasoning_levels.length === 0;
 	const reasoning = isNative
 		? (route.vendorModel?.reasoning ?? (hasBudget || (reference?.reasoning ?? true)))
@@ -530,6 +532,9 @@ export function toOmpModel(model: CodexClientModel, context: ModelMappingContext
 		...(extendedWindow && extendedWindow > contextWindow ? { maxContextWindow: extendedWindow } : {}),
 		maxTokens:
 			limits?.output ?? positive(model.max_tokens) ?? positive(reference?.maxTokens) ?? DEFAULT_MAX_TOKENS,
+		// For services added to CPA, the limit is only a guess. If it's too low, it would cut off long replies, and if
+		// it's too high, the service could refuse the request. Without one, the service uses its own.
+		...(route.api === RESPONSES_API ? { omitMaxOutputTokens: true } : {}),
 	};
 }
 

@@ -2,10 +2,16 @@
  * Which wire protocol a CLIProxyAPI model is best served over, and what omp's
  * own catalog knows about it.
  *
- * CPA translates between protocols, so every model is reachable over the codex
- * Responses one. For Claude and Gemini that translation is lossy: of two Claude
- * thinking blocks in a row, only the second one survives into the next request.
- * CPA serves both vendors' native protocols too, which need no translation.
+ * CPA translates between protocols, so every model is reachable over OpenAI's
+ * Responses protocol. For Claude and Gemini that translation is lossy: of two
+ * Claude thinking blocks in a row, only the second one survives into the next
+ * request. CPA serves both vendors' native protocols too, which need no
+ * translation.
+ *
+ * All other models stay on the Responses protocol. CPA passes it on to Grok, Muse
+ * and Kimi, and translates it to Chat Completions for services that are added as
+ * OpenAI-compatible, with all thinking. Over Chat Completions, Grok and Muse would
+ * lose theirs, because it has no field for encrypted thinking.
  */
 
 import type { Api, ThinkingConfig } from "@oh-my-pi/pi-ai";
@@ -14,8 +20,19 @@ import { getBundledModelReferenceIndex, resolveModelReference } from "@oh-my-pi/
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import type { Model, ModelCost } from "@oh-my-pi/pi-catalog/types";
 
-/** CPA's default protocol, for GPT and every vendor without an entry below. */
+/** For GPT: the Responses protocol as the Codex app uses it. */
 export const CODEX_API = "openai-codex-responses" as const;
+
+/**
+ * For every vendor without an entry below: the usual Responses protocol.
+ *
+ * CPA handles both in the same way, but omp fills them in differently. In a codex
+ * request, the system prompt has the role `developer`, which CPA passes on to
+ * OpenAI-compatible services, although some of them refuse it, such as Z.AI's.
+ * Such a request also has data that is only meant for Codex. And for Grok, the
+ * key of the prompt cache changes whenever omp restarts.
+ */
+export const RESPONSES_API = "openai-responses" as const;
 
 interface NativeProtocol {
 	/** Matches an upstream model id, without a CPA credential prefix. */
@@ -32,11 +49,14 @@ const NATIVE_PROTOCOLS: readonly NativeProtocol[] = [
 	{ pattern: /^gemini-/i, api: "google-generative-ai", path: "/v1beta", catalogProvider: "google" },
 ];
 
-const GPT_PATTERN = /^(?:gpt-|chatgpt-|codex-|o\d)/i;
+/** The open gpt-oss models aren't served by Codex, but by other vendors. */
+const GPT_PATTERN = /^(?:gpt-(?!oss)|chatgpt-|codex-|o\d)/i;
 
 export interface ModelRoute {
 	api: Api;
 	baseUrl: string;
+	/** Whether the model uses the protocol of its vendor, Claude's or Gemini's. */
+	isNative: boolean;
 	/** Whether CPA's codex catalog describes this model itself, instead of filling in a template. */
 	isGpt: boolean;
 	/** The entry of omp's catalog for the same model at its vendor. */
@@ -72,6 +92,7 @@ export function routeModel(id: string, displayName: string | undefined, inferenc
 		return {
 			api: protocol.api,
 			baseUrl: `${root}${protocol.path}`,
+			isNative: true,
 			isGpt: false,
 			vendorModel,
 			reference: vendorModel ?? resolveModelReference(upstreamId, getBundledModelReferenceIndex()),
@@ -83,8 +104,8 @@ export function routeModel(id: string, displayName: string | undefined, inferenc
 	const upstreamId = gptId ?? candidates[candidates.length - 1]!;
 	const vendorModel = gptId ? findVendorModel(["openai-codex", "openai"], gptId) : undefined;
 	return {
-		api: CODEX_API,
-		baseUrl: inferenceBaseUrl,
+		...(gptId ? { api: CODEX_API, baseUrl: inferenceBaseUrl } : { api: RESPONSES_API, baseUrl: `${root}/v1` }),
+		isNative: false,
 		isGpt: gptId !== undefined,
 		vendorModel,
 		reference: vendorModel ?? resolveModelReference(upstreamId, getBundledModelReferenceIndex()),
