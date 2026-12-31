@@ -13,7 +13,8 @@ tier, request pausing, catalog refresh, and an elapsed/TPS footer.
 
 | Feature | Command / behavior |
 | --- | --- |
-| Dynamic catalog | Models from `/v1/models` register as `cliproxyapi/<slug>`; hidden CPA models are skipped, and prices come from [models.dev](https://models.dev). |
+| Dynamic catalog | Models from `/v1/models` register as `cliproxyapi/<slug>`; hidden CPA models are skipped, and prices come from [models.dev](https://models.dev), or else from omp's catalog. |
+| Native protocols | Claude and Gemini models use their own protocols instead of a translation, so their thinking reaches the next request complete. |
 | Login flow | `/login CLIProxyAPI` prompts for the base URL and API key, validates them against the models endpoint, then persists and registers them. |
 | Fast mode | `/cpa-fast [on\|off\|status]` injects `service_tier: "priority"` — only for models whose CPA catalog entry advertises a service tier. |
 | Pause | `/cpa-continue` releases omp's process pause gate; `/pause` (omp built-in) engages it. Both mirror to `cliproxyapi.json`. |
@@ -42,8 +43,8 @@ Measured on a deployment whose `models.yml` used `api: openai-completions`:
 | Configuration | Registered `cliproxyapi` models |
 | --- | --- |
 | `models.yml` only | 41, all `openai-completions` |
-| plugin + `models.yml` | 35 on `openai-codex-responses` **plus 6 stale `openai-completions`** |
-| plugin, `models.yml` provider renamed | 35, all `openai-codex-responses` |
+| plugin + `models.yml` | 35 from the plugin **plus 6 stale `openai-completions`** |
+| plugin, `models.yml` provider renamed | 35, all from the plugin |
 
 The stale entries are exactly the models the plugin filters out as hidden, so they are
 both unusable and outside the plugin's Fast gating and catalog refresh.
@@ -101,7 +102,8 @@ Environment overrides, highest precedence first:
 
 `baseUrl` accepts `host:port`, `http(s)://host:port`, `…/v1`, or `…/backend-api`; all
 forms normalize to the `…/backend-api/` inference root with the models catalog at
-`…/v1/models`.
+`…/v1/models`. Claude and Gemini use `…/v1/messages` and `…/v1beta/` next to it, so a
+reverse proxy in front of CPA must let these paths through too.
 
 ## Commands
 
@@ -137,12 +139,24 @@ stream finishes before the run stops.
 
 ## Behavior notes
 
-- **Wire protocol.** CPA serves every vendor's models over the codex Responses
-  protocol, so the provider registers the built-in `openai-codex-responses` API and
-  does not ship a custom transport. omp tolerates non-JWT CPA keys, so no source
+- **Wire protocol.** Each model uses the protocol of its vendor: `anthropic-messages` for
+  Claude, `google-generative-ai` for Gemini, and `openai-codex-responses` for GPT and
+  everything else. CPA can translate all of them from the codex protocol, but then it
+  drops the first of two Claude thinking blocks in a row. A model is recognized by its
+  name, also behind a CPA prefix (`team/claude-opus-5-6`) or an alias. The APIs are omp's
+  own, so there is no custom transport. omp tolerates non-JWT CPA keys, so no source
   patching is needed.
-- **Thinking levels.** CPA's `low|medium|high|xhigh|max` map onto omp's effort
-  ladder. CPA's `ultra` has no omp equivalent and is dropped.
+- **Claude requests.** omp makes them look like those of Claude Code for every custom
+  provider with the Anthropic protocol: with its identity in the system prompt, and with
+  a prefix in front of tool names.
+- **Thinking levels.** For GPT and other models on the codex protocol, CPA's
+  `low|medium|high|xhigh|max` map onto omp's effort ladder. CPA's `ultra` has no omp
+  equivalent and is dropped. For Claude and Gemini, omp's catalog has the levels and how
+  to send them, including the token budgets of older models. If a model is newer than the
+  catalog, the levels are those of CPA.
+- **Limits.** The context windows of GPT are those of CPA's codex catalog. For other
+  models, that catalog often repeats the numbers of a GPT model, so their limits come from
+  CPA's `/v1beta/models`, or else from omp's catalog.
 - **Startup.** A cached catalog is published immediately and refreshed in the
   background, so an unreachable CPA never delays omp's startup. The cache is keyed by
   both the base URL and the inference URL, so changing `baseUrl` invalidates it.

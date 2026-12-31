@@ -12,7 +12,8 @@ provider，并附带 Fast 模式优先级档位、请求暂停、目录刷新，
 
 | 功能 | 命令 / 行为 |
 | --- | --- |
-| 动态目录 | 来自 `/v1/models` 的模型注册为 `cliproxyapi/<slug>`；CPA 标记为隐藏的模型会被跳过，价格取自 [models.dev](https://models.dev)。 |
+| 动态目录 | 来自 `/v1/models` 的模型注册为 `cliproxyapi/<slug>`；CPA 标记为隐藏的模型会被跳过，价格取自 [models.dev](https://models.dev)，查不到时取自 omp 自带目录。 |
+| 原生协议 | Claude 与 Gemini 模型使用各自的原生协议，不经转换，因此思考内容会完整地带入下一次请求。 |
 | 登录流程 | `/login CLIProxyAPI` 依次提示 base URL 与 API key，向 models 端点校验，然后持久化并注册。 |
 | Fast 模式 | `/cpa-fast [on\|off\|status]` 注入 `service_tier: "priority"` —— 仅对 CPA 目录中确实声明了该档位的模型生效。 |
 | 暂停 | `/cpa-continue` 释放 omp 的进程级暂停门控；`/pause`（omp 内置）启用之。两者都会同步到 `cliproxyapi.json`。 |
@@ -45,8 +46,8 @@ omp plugin install omp-cliproxyapi-provider
 | 配置 | 注册的 `cliproxyapi` 模型 |
 | --- | --- |
 | 仅 `models.yml` | 41 个，全部为 `openai-completions` |
-| 插件 + `models.yml` | 35 个走 `openai-codex-responses`，**外加 6 个残留的 `openai-completions`** |
-| 插件 + 重命名后的 `models.yml` provider | 35 个，全部为 `openai-codex-responses` |
+| 插件 + `models.yml` | 35 个来自插件，**外加 6 个残留的 `openai-completions`** |
+| 插件 + 重命名后的 `models.yml` provider | 35 个，全部来自插件 |
 
 那 6 个残留条目恰好是插件过滤掉的隐藏模型，因此它们既不可用，也不在插件的 Fast 门控与
 目录刷新范围之内。
@@ -102,7 +103,9 @@ omp
 | `CLIPROXYAPI_CLIENT_VERSION` | 发送给 `/v1/models` 的 `client_version`（默认 `omp`），用于拒绝该值的部署。 |
 
 `baseUrl` 接受 `host:port`、`http(s)://host:port`、`…/v1`、`…/backend-api` 等形式；所有
-形式都会归一化为 `…/backend-api/` 推理根路径，模型目录位于 `…/v1/models`。
+形式都会归一化为 `…/backend-api/` 推理根路径，模型目录位于 `…/v1/models`。Claude 与
+Gemini 使用同级的 `…/v1/messages` 与 `…/v1beta/`，因此 CPA 前面的反向代理也必须放行
+这些路径。
 
 ## 命令
 
@@ -136,11 +139,19 @@ omp 自带的 `/fast` 会为 omp 分类器判定为 OpenAI 的模型设置 `serv
 
 ## 行为说明
 
-- **线协议。** CPA 通过 codex Responses 协议提供所有厂商的模型，因此本 provider 直接
-  注册内置的 `openai-codex-responses` API，不自带传输层。omp 能容忍非 JWT 的 CPA 密钥，
-  所以无需给依赖打补丁。
-- **思考等级。** CPA 的 `low|medium|high|xhigh|max` 映射到 omp 的 effort 阶梯；CPA 的
-  `ultra` 在 omp 中没有对应档位，会被丢弃。
+- **线协议。** 每个模型使用其厂商的协议：Claude 使用 `anthropic-messages`，Gemini 使用
+  `google-generative-ai`，GPT 及其他模型使用 `openai-codex-responses`。CPA 能从 codex
+  协议转换到所有协议，但会丢掉两个相邻 Claude 思考块中的第一个。模型按名称识别，带有
+  CPA 前缀（`team/claude-opus-5-6`）或别名时同样有效。这些都是 omp 内置的 API，因此不
+  自带传输层。omp 能容忍非 JWT 的 CPA 密钥，所以无需给依赖打补丁。
+- **Claude 请求。** 对所有使用 Anthropic 协议的自定义 provider，omp 都会让请求看起来像
+  来自 Claude Code：系统提示中带有其身份，工具名前带有前缀。
+- **思考等级。** 对于 GPT 及其他使用 codex 协议的模型，CPA 的
+  `low|medium|high|xhigh|max` 映射到 omp 的 effort 阶梯；CPA 的 `ultra` 在 omp 中没有
+  对应档位，会被丢弃。对于 Claude 与 Gemini，等级及其发送方式取自 omp 自带目录，包括
+  旧模型的 token 预算。如果模型比该目录更新，则使用 CPA 给出的等级。
+- **上限。** GPT 的上下文窗口取自 CPA 的 codex 目录。对于其他模型，该目录常常只是重复
+  GPT 模型的数值，因此其上限取自 CPA 的 `/v1beta/models`，否则取自 omp 自带目录。
 - **启动。** 缓存的目录会立即发布，并在后台刷新，因此 CPA 不可达时不会拖慢 omp 启动。
   缓存同时以 base URL 与推理 URL 为键，所以更改 `baseUrl` 会使其失效。
 - **压缩。** omp 使用自身的阈值进行上下文压缩（`contextWindow − max(15%, 16384)`），

@@ -20,15 +20,15 @@ import {
 	firstNonEmpty,
 	loadConfigFile,
 	type MappedModels,
+	type OmpProviderModel,
 	resolveEndpoints,
 	resolveMappedModels,
 	saveConfigFile,
 } from "./lib.ts";
+import { CODEX_API } from "./protocol.ts";
 
-/** CPA serves every vendor's models over the codex Responses wire protocol. */
-export const CODEX_API = "openai-codex-responses" as const;
-
-export type CliproxyProviderModel = ProviderModelConfig;
+/** omp accepts a `baseUrl` per model, although its public type doesn't list it. */
+export type CliproxyProviderModel = ProviderModelConfig & Pick<OmpProviderModel, "baseUrl">;
 
 export interface StoredConnection {
 	baseUrl?: string;
