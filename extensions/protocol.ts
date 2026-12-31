@@ -6,7 +6,8 @@
  * Responses protocol. For Claude and Gemini that translation is lossy: of two
  * Claude thinking blocks in a row, only the second one survives into the next
  * request. CPA serves both vendors' native protocols too, which need no
- * translation.
+ * translation. The Claude models of GitHub Copilot are an exception, see
+ * `RESPONSES_API`.
  *
  * All other models stay on the Responses protocol. CPA passes it on to Grok, Muse
  * and Kimi, and translates it to Chat Completions for services that are added as
@@ -32,8 +33,11 @@ export const CODEX_API = "openai-codex-responses" as const;
  * Such a request also has data that is only meant for Codex. And for Grok, the
  * key of the prompt cache changes whenever omp restarts.
  *
- * GitHub Copilot's GPT models use it too, because CPA would pass the data for Codex
- * on to Copilot, where it doesn't belong.
+ * GitHub Copilot's GPT and Claude models use it too, because CPA would pass on to
+ * Copilot what omp only adds for Codex or Claude Code, such as Claude Code's identity
+ * in the system prompt. For Copilot, CPA's translation keeps all of Claude's thinking.
+ * For Devin and Antigravity it loses all of it, so their Claude models stay on
+ * Anthropic's protocol.
  */
 export const RESPONSES_API = "openai-responses" as const;
 
@@ -70,6 +74,13 @@ export interface ModelRoute {
 	 * template. For GitHub Copilot's GPT models, it has the limits of a ChatGPT login.
 	 */
 	isGpt: boolean;
+	/**
+	 * Whether a request on `RESPONSES_API` needs an output limit. Copilot gets Claude's
+	 * requests in Anthropic's protocol, which requires one. If omp sends none, CPA adds
+	 * its own, which is often much lower than what Copilot allows: 48,000 instead of
+	 * 128,000 tokens for Claude Opus 5.6.
+	 */
+	needsOutputLimit: boolean;
 	/** The entry of omp's catalog for the same model at its vendor. */
 	vendorModel?: Model<Api>;
 	/** `vendorModel`, or else the best match among all providers of omp's catalog. */
@@ -100,11 +111,14 @@ export function routeModel(id: string, displayName: string | undefined, inferenc
 		const upstreamId = candidates.find((candidate) => protocol.pattern.test(candidate));
 		if (!upstreamId) continue;
 		const vendorModel = findVendorModel([protocol.catalogProvider], upstreamId);
+		const isTranslated = protocol.api === "anthropic-messages" && isCopilotModel(id);
 		return {
-			api: protocol.api,
-			baseUrl: `${root}${protocol.path}`,
-			isNative: true,
+			...(isTranslated
+				? { api: RESPONSES_API, baseUrl: `${root}/v1` }
+				: { api: protocol.api, baseUrl: `${root}${protocol.path}` }),
+			isNative: !isTranslated,
 			isGpt: false,
+			needsOutputLimit: isTranslated,
 			vendorModel,
 			reference: vendorModel ?? resolveModelReference(upstreamId, getBundledModelReferenceIndex()),
 			upstreamId,
@@ -119,6 +133,7 @@ export function routeModel(id: string, displayName: string | undefined, inferenc
 		...(isGpt ? { api: CODEX_API, baseUrl: inferenceBaseUrl } : { api: RESPONSES_API, baseUrl: `${root}/v1` }),
 		isNative: false,
 		isGpt,
+		needsOutputLimit: false,
 		vendorModel,
 		reference: vendorModel ?? resolveModelReference(upstreamId, getBundledModelReferenceIndex()),
 		upstreamId,

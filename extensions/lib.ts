@@ -16,7 +16,7 @@ import { completeCost, isModelId, nativeThinking, type ProviderCost, RESPONSES_A
 export interface OmpProviderModel {
 	id: string;
 	name: string;
-	/** Claude and Gemini use their own protocols, GPT the codex one, everything else the usual Responses one. */
+	/** Claude and Gemini use their own protocols, GPT the codex one, everything else the usual Responses one, with exceptions for Copilot. */
 	api: Api;
 	/** Each protocol has its own path on CPA. */
 	baseUrl: string;
@@ -534,7 +534,7 @@ export function toOmpModel(model: CodexClientModel, context: ModelMappingContext
 			limits?.output ?? positive(model.max_tokens) ?? positive(reference?.maxTokens) ?? DEFAULT_MAX_TOKENS,
 		// For services added to CPA, the limit is only a guess. If it's too low, it would cut off long replies, and if
 		// it's too high, the service could refuse the request. Without one, the service uses its own.
-		...(route.api === RESPONSES_API ? { omitMaxOutputTokens: true } : {}),
+		...(route.api === RESPONSES_API && !route.needsOutputLimit ? { omitMaxOutputTokens: true } : {}),
 	};
 }
 

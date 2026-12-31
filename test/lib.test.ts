@@ -159,7 +159,7 @@ describe("toOmpModel", () => {
 		expect(toOmpModel({ slug: "a", input_modalities: ["image"] }, context)?.input).toEqual(["text", "image"]);
 	});
 
-	test("sends Claude and Gemini over their own protocols, GPT over the codex one, Copilot's GPT and others over Responses", () => {
+	test("sends Claude and Gemini over their own protocols, GPT over the codex one, Copilot's GPT and Claude and others over Responses", () => {
 		const route = (slug: string, display_name?: string) => {
 			const mapped = toOmpModel({ slug, display_name }, context);
 			return [mapped?.api, mapped?.baseUrl];
@@ -182,7 +182,10 @@ describe("toOmpModel", () => {
 		expect(route("devin/gpt-6-2-sol")).toEqual(codex);
 		expect(route("copilot/gpt-6.2-sol", "GPT-6.2 Sol")).toEqual(responses);
 		expect(route("team/copilot/gpt-6.2-sol")).toEqual(responses);
-		expect(route("copilot/claude-opus-5.6")).toEqual(claude);
+		expect(route("copilot/claude-opus-5.6", "Claude Opus 5.6")).toEqual(responses);
+		expect(route("team/copilot/claude-opus-5.6")).toEqual(responses);
+		expect(route("copilot/gemini-4-argon")).toEqual(gemini);
+		expect(route("devin/claude-opus-5-6")).toEqual(claude);
 
 		// CPA displays an alias under its upstream id.
 		expect(route("my-opus", "claude-opus-5-6")).toEqual(claude);
@@ -195,12 +198,25 @@ describe("toOmpModel", () => {
 		expect(omitted("glm-5.3")).toBe(true);
 		expect(omitted("claude-opus-5-6")).toBeUndefined();
 		expect(omitted("gpt-6.1-terra")).toBeUndefined();
+		// Without one, CPA would add a lower one.
+		expect(omitted("copilot/claude-opus-5.6")).toBeUndefined();
 	});
 
 	test("takes the efforts from CPA for models on the usual Responses protocol", () => {
 		const mapped = toOmpModel({ slug: "kimi-k3", supported_reasoning_levels: ["low", "high", "max"] }, context);
 		expect(mapped?.thinking?.mode).toBe("effort");
 		expect(mapped?.thinking?.efforts.map(String)).toEqual(["low", "high", "max"]);
+	});
+
+	test("takes the efforts and limits of Copilot's Claude models from CPA", () => {
+		const limits = new Map([["copilot/claude-opus-5.6", { input: 272000, output: 64000 }]]);
+		const mapped = toOmpModel(
+			{ slug: "copilot/claude-opus-5.6", supported_reasoning_levels: ["low", "high"], context_window: 400000 },
+			{ ...context, limits },
+		);
+		expect(mapped).toMatchObject({ reasoning: true, contextWindow: 272000, maxTokens: 64000 });
+		expect(mapped?.thinking?.mode).toBe("effort");
+		expect(mapped?.thinking?.efforts.map(String)).toEqual(["low", "high"]);
 	});
 
 	test("shows an alias under its own name instead of its upstream id", () => {
