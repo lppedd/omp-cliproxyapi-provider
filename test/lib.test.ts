@@ -376,7 +376,7 @@ describe("config file", () => {
 	test("merges partial writes instead of dropping unspecified keys", () => {
 		saveConfigFile(dir, { baseUrl: "http://127.0.0.1:8317", apiKey: "k" });
 		saveConfigFile(dir, { fast: true });
-		const written = JSON.parse(readFileSync(join(dir, CONFIG_FILE_NAME), "utf8"));
+		const written: unknown = JSON.parse(readFileSync(join(dir, CONFIG_FILE_NAME), "utf8"));
 		expect(written).toEqual({ baseUrl: "http://127.0.0.1:8317", apiKey: "k", fast: true });
 	});
 

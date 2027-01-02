@@ -56,7 +56,9 @@
   "scripts": {
     "test": "bun test",
     "typecheck": "tsc --noEmit",
-    "check": "bun run typecheck && bun test"
+    "lint:check": "bun lint --max-warnings 0",
+    "lint:fix": "bun lint --max-warnings 0 --fix",
+    "check": "bun run lint:check && bun run typecheck && bun test"
   },
   "peerDependenciesMeta": {
     "@oh-my-pi/pi-agent-core": {

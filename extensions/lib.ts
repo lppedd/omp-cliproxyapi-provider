@@ -263,7 +263,7 @@ export function loadConfigFile(agentDir: string): CliproxyConfigFile {
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
 			throw new Error(`${CONFIG_FILE_NAME} must contain a JSON object`);
 		}
-		return parsed as CliproxyConfigFile;
+		return parsed;
 	} catch (error) {
 		const err = error as NodeJS.ErrnoException;
 		if (err.code !== "ENOENT") {
@@ -314,7 +314,7 @@ export function saveModelsCache(agentDir: string, loaded: MappedModels, fetchedA
 }
 
 export function resolveIdentity(agentDir: string): ResolvedIdentity {
-	let file: CliproxyConfigFile = {};
+	let file: CliproxyConfigFile;
 	try {
 		file = loadConfigFile(agentDir);
 	} catch {
@@ -385,7 +385,7 @@ export function resolveConnection(
 	agentDir: string,
 	stored: { baseUrl?: string; apiKey?: string } | null = null,
 ): ResolvedConnection | null {
-	let file: CliproxyConfigFile = {};
+	let file: CliproxyConfigFile;
 	try {
 		file = loadConfigFile(agentDir);
 	} catch {
