@@ -121,8 +121,7 @@ If you rename a model of an OpenAI-compatible service in CPA, start the new name
 - **Claude models use Anthropic Messages.** With OpenAI Codex, CPA drops the first of two thinking blocks in
   a row. With OpenAI Responses, it loses all thinking of Devin's and Antigravity's Claude models.
 - **Copilot's Claude and GPT models use OpenAI Responses.** With the other protocols, omp adds data that is
-  only meant for Claude Code or Codex, and CPA would send it to Copilot. The drawback: if
-  you chat in omp itself, Claude loses the first of two thinking blocks in a row.
+  only meant for Claude Code or Codex, and CPA would send it to Copilot.
 - **Devin's Gemini models use OpenAI Responses.** With Google Gemini, CPA loses the text of their thinking.
 - **All other models use OpenAI Responses.** With OpenAI Codex, omp sends the system prompt in a way
   that some services refuse.

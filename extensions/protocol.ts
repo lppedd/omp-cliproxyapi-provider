@@ -35,10 +35,10 @@ export const CODEX_API = "openai-codex-responses" as const;
  *
  * GitHub Copilot's GPT and Claude models use it too, because CPA would pass on to
  * Copilot what omp only adds for Codex or Claude Code, such as Claude Code's identity
- * in the system prompt. For Copilot, CPA's translation keeps Claude's thinking, except
- * for the first of two blocks in a row if omp returns the items of the reply without
- * their ids, as it does in its own chats. For Devin and Antigravity it loses all of
- * Claude's thinking, so their Claude models stay on Anthropic's protocol.
+ * in the system prompt. For Copilot, CPA's translation keeps Claude's thinking, if it
+ * gets ids with the reasoning items, see `numberReasoning`. For Devin and
+ * Antigravity it loses all of Claude's thinking, so their Claude models stay on
+ * Anthropic's protocol.
  *
  * Devin's Gemini models use it because the text of their thinking gets lost over
  * Gemini's protocol. Only its signatures would reach the next request.
@@ -105,6 +105,11 @@ function upstreamIdCandidates(id: string, displayName: string | undefined): stri
 /** Whether a display name is really an id, such as `claude-opus-5-6`, and not `Claude Opus 5.6`. */
 export function isModelId(displayName: string | undefined): displayName is string {
 	return displayName !== undefined && /^[a-z0-9]+(?:[-._:][a-z0-9]+)+$/.test(displayName);
+}
+
+/** Whether the model is a Claude model of GitHub Copilot. */
+export function isCopilotClaude(id: string): boolean {
+	return isServedBy("copilot", id) && /\/claude-[^/]*$/i.test(id);
 }
 
 export function routeModel(id: string, displayName: string | undefined, inferenceBaseUrl: string): ModelRoute {
