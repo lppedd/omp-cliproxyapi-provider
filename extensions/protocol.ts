@@ -6,20 +6,20 @@
  * Responses protocol. For Claude and Gemini that translation is lossy: of two
  * Claude thinking blocks in a row, only the second one survives into the next
  * request. CPA serves both vendors' native protocols too, which need no
- * translation. The Claude models of GitHub Copilot and the Gemini models of Devin
- * are exceptions, see `RESPONSES_API`.
+ * translation. Some resellers' models are exceptions, see `RESPONSES_API`.
  *
  * All other models stay on the Responses protocol. CPA passes it on to Grok, Muse
  * and Kimi, and translates it to Chat Completions for services that are added as
  * OpenAI-compatible, with all thinking. Over Chat Completions, Grok and Muse would
- * lose theirs, because it has no field for encrypted thinking.
+ * lose theirs, because it has no field for encrypted thinking. The Claude models of
+ * such services use it nevertheless, see `COMPLETIONS_API`.
  */
 
-import type { Api, ThinkingConfig } from "@oh-my-pi/pi-ai";
+import { type Api, THINKING_EFFORTS, type ThinkingConfig } from "@oh-my-pi/pi-ai";
 import { buildModel } from "@oh-my-pi/pi-catalog/build";
 import { getBundledModelReferenceIndex, resolveModelReference } from "@oh-my-pi/pi-catalog/identity";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import type { Model, ModelCost } from "@oh-my-pi/pi-catalog/types";
+import type { Model, ModelCost, OpenAICompat } from "@oh-my-pi/pi-catalog/types";
 
 /** For GPT: the Responses protocol as the Codex app uses it. */
 export const CODEX_API = "openai-codex-responses" as const;
@@ -40,10 +40,28 @@ export const CODEX_API = "openai-codex-responses" as const;
  * Antigravity it loses all of Claude's thinking, so their Claude models stay on
  * Anthropic's protocol.
  *
+ * The Gemini models of services that are added to CPA as OpenAI-compatible stay on
+ * Gemini's protocol, although CPA drops the text of their thinking there: this one would
+ * lose the signatures of their tool calls, and Google refuses a request of Gemini 3 or
+ * newer without them.
+ *
  * Devin's Gemini models use it because the text of their thinking gets lost over
  * Gemini's protocol. Only its signatures would reach the next request.
  */
 export const RESPONSES_API = "openai-responses" as const;
+
+/**
+ * For Claude models of services that are added to CPA as OpenAI-compatible: the protocol
+ * that CPA speaks with these services too, so it translates nothing.
+ *
+ * Most return thinking as `reasoning_content`, without a signature. CPA drops such
+ * thinking when it translates from Anthropic's protocol, unless the user has set
+ * `is-compat` for the model. Some also return a signature, as in `reasoning_details`,
+ * which only gets through without a translation. And from the Responses protocol, CPA
+ * repeats the thinking before it for a tool call without any, and doesn't report what
+ * was written to the cache.
+ */
+export const COMPLETIONS_API = "openai-completions" as const;
 
 interface NativeProtocol {
 	/** Matches an upstream model id, without a CPA credential prefix. */
@@ -68,6 +86,27 @@ function isServedBy(reseller: "copilot" | "devin", id: string): boolean {
 	return id.split("/").slice(0, -1).includes(reseller);
 }
 
+/**
+ * What CPA gives as the owner of a Claude model that isn't from an OpenAI-compatible
+ * service: with a login or key for Claude, through Antigravity or Vertex AI, or with a key
+ * in CPA's settings for Codex, xAI or Meta. Copilot and Devin are needed for models that
+ * the user has renamed in CPA, because their ids don't have to start with the reseller.
+ *
+ * For an OpenAI-compatible service, the owner is the name that the user gave it. Models of
+ * a CPA plugin have the owner that the plugin chooses, so they look like a service's.
+ */
+const OTHER_OWNERS: ReadonlySet<string> = new Set([
+	"anthropic",
+	"antigravity",
+	"google",
+	"openai",
+	"xai",
+	"meta",
+	"copilot",
+	"devin",
+	"cognition",
+]);
+
 export interface ModelRoute {
 	api: Api;
 	baseUrl: string;
@@ -85,6 +124,11 @@ export interface ModelRoute {
 	 * 128,000 tokens for Claude Opus 5.6.
 	 */
 	needsOutputLimit: boolean;
+	/**
+	 * Whether it is a Claude model of an OpenAI-compatible service, which uses
+	 * `COMPLETIONS_API`. See `serviceThinking` and `SERVICE_COMPAT`.
+	 */
+	isServiceClaude: boolean;
 	/** The entry of omp's catalog for the same model at its vendor. */
 	vendorModel?: Model<Api>;
 	/** `vendorModel`, or else the best match among all providers of omp's catalog. */
@@ -112,7 +156,13 @@ export function isCopilotClaude(id: string): boolean {
 	return isServedBy("copilot", id) && /\/claude-[^/]*$/i.test(id);
 }
 
-export function routeModel(id: string, displayName: string | undefined, inferenceBaseUrl: string): ModelRoute {
+/** `owner` is what CPA's usual model list has as `owned_by`, if that list could be read. */
+export function routeModel(
+	id: string,
+	displayName: string | undefined,
+	inferenceBaseUrl: string,
+	owner?: string,
+): ModelRoute {
 	const candidates = upstreamIdCandidates(id, displayName);
 	const root = inferenceBaseUrl.replace(/\/backend-api\/$/, "");
 
@@ -120,16 +170,19 @@ export function routeModel(id: string, displayName: string | undefined, inferenc
 		const upstreamId = candidates.find((candidate) => protocol.pattern.test(candidate));
 		if (!upstreamId) continue;
 		const vendorModel = findVendorModel([protocol.catalogProvider], upstreamId);
-		const isCopilotClaude = protocol.api === "anthropic-messages" && isServedBy("copilot", id);
-		const isDevinGemini = protocol.api === "google-generative-ai" && isServedBy("devin", id);
-		const isTranslated = isCopilotClaude || isDevinGemini;
+		const isClaude = protocol.api === "anthropic-messages";
+		const isCopilot = isServedBy("copilot", id);
+		const isDevin = isServedBy("devin", id);
+		const isServiceClaude = isClaude && !!owner && !OTHER_OWNERS.has(owner) && !isCopilot && !isDevin;
+		const isTranslated = isClaude ? isCopilot || isServiceClaude : isDevin;
 		return {
 			...(isTranslated
-				? { api: RESPONSES_API, baseUrl: `${root}/v1` }
+				? { api: isServiceClaude ? COMPLETIONS_API : RESPONSES_API, baseUrl: `${root}/v1` }
 				: { api: protocol.api, baseUrl: `${root}${protocol.path}` }),
 			isNative: !isTranslated,
 			isGpt: false,
-			needsOutputLimit: isCopilotClaude,
+			needsOutputLimit: isCopilot && isClaude,
+			isServiceClaude,
 			vendorModel,
 			reference: vendorModel ?? resolveModelReference(upstreamId, getBundledModelReferenceIndex()),
 			upstreamId,
@@ -145,6 +198,7 @@ export function routeModel(id: string, displayName: string | undefined, inferenc
 		isNative: false,
 		isGpt,
 		needsOutputLimit: false,
+		isServiceClaude: false,
 		vendorModel,
 		reference: vendorModel ?? resolveModelReference(upstreamId, getBundledModelReferenceIndex()),
 		upstreamId,
@@ -192,6 +246,49 @@ export function nativeThinking(route: ModelRoute, cpaEfforts: ThinkingConfig["ef
 		...(defaultLevel && cpaEfforts.includes(defaultLevel) ? { defaultLevel } : {}),
 	};
 }
+
+/**
+ * The thinking controls of a Claude model of an OpenAI-compatible service.
+ *
+ * CPA doesn't know what the models of such a service can do. Unless the user has set
+ * others, it lists low, medium and high for each of them and refuses some efforts that it
+ * doesn't list. So the efforts are Claude's own, and one that CPA doesn't list becomes the
+ * next lower one that it does, or else the lowest.
+ */
+export function serviceThinking(route: ModelRoute, cpaEfforts: ThinkingConfig["efforts"]): ThinkingConfig | undefined {
+	const claude = nativeThinking({ ...route, api: "anthropic-messages" }, cpaEfforts);
+	if (!claude) return undefined;
+
+	const effortMap: NonNullable<ThinkingConfig["effortMap"]> = {};
+	for (const effort of claude.efforts) {
+		if (cpaEfforts.length === 0 || cpaEfforts.includes(effort)) continue;
+		const rank = THINKING_EFFORTS.indexOf(effort);
+		effortMap[effort] = cpaEfforts.findLast((other) => THINKING_EFFORTS.indexOf(other) < rank) ?? cpaEfforts[0]!;
+	}
+	const { efforts, defaultLevel } = claude;
+	return { mode: "effort", efforts, effortMap, ...(defaultLevel ? { defaultLevel } : {}) };
+}
+
+/**
+ * How omp has to fill in `COMPLETIONS_API` for a service behind CPA. By itself, it goes
+ * by the address, and treats a CPA on the same computer differently from a remote one.
+ *
+ * One difference to Anthropic's protocol remains: there, omp adds room for the thinking
+ * to a small output limit, such as that of a summary. Here, the thinking counts towards
+ * it, as for all models of omp that use this protocol. `extraBody` could only replace
+ * every limit with a fixed one. With the model's highest, a request to summarize a long
+ * chat could exceed the context window.
+ */
+export const SERVICE_COMPAT: OpenAICompat = {
+	// Sends thinking back in the field it came in, and only for replies that had some.
+	replayReasoningContent: true,
+	// Without it, omp sends requests of its own to find out how the service takes the effort.
+	thinkingFormat: "openai",
+	// omp asks services not to store the chat, but only OpenAI itself knows this field.
+	supportsStore: false,
+	// Otherwise, omp simplifies the tools for a CPA on the same computer, as local models need it.
+	toolSchemaFlavor: "none",
+};
 
 /** Rates that omp accepts on a provider model, with the higher ones for long prompts. */
 export type ProviderCost = Pick<ModelCost, "input" | "output" | "cacheRead" | "cacheWrite" | "longContext">;
