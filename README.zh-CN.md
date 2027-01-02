@@ -231,17 +231,6 @@ omp --no-extensions -e ./extensions/index.ts -e ./extensions/tps.ts \
   -p "Reply with exactly: OK" --model cliproxyapi/gpt-5.6-luna
 ```
 
-## 发布
-
-推送 `v*` tag 触发 GitHub Actions 全自动发布：类型检查与测试、校验 tag 与
-`package.json` 版本一致、校验该版本尚未发布，随后通过 npm 可信发布（OIDC，无需任何
-长期密钥）发布并附带 provenance，最后创建 GitHub Release 并附带同一份 tarball。
-
-```bash
-npm version patch      # 或 minor / major
-git push --follow-tags
-```
-
 本包以**源码形式**分发（`extensions/*.ts`，无编译产物）：omp 是 Bun 运行时，直接加载
 TypeScript，因此不需要构建步骤，也不需要按架构区分产物。
 

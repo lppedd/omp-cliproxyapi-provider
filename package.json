@@ -28,9 +28,6 @@
     "README.zh-CN.md",
     "LICENSE"
   ],
-  "publishConfig": {
-    "access": "public"
-  },
   "omp": {
     "extensions": [
       "./extensions/index.ts",
