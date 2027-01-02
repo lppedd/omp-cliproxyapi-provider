@@ -9,7 +9,9 @@ import {
 	decodeRefreshMeta,
 	encodeRefreshMeta,
 	loadModelsCache,
+	loadMappedModels,
 	MODELS_CACHE_FILE_NAME,
+	MODELS_CACHE_VERSION,
 	resolveEndpoints,
 	resolveIdentity,
 	saveModelsCache,
@@ -20,6 +22,7 @@ import {
 	saveConfigFile,
 	supportsFastServiceTier,
 } from "../extensions/lib.ts";
+import { completeCost } from "../extensions/protocol.ts";
 
 let dir: string;
 
@@ -114,6 +117,7 @@ describe("buildThinking", () => {
 });
 
 describe("toOmpModel", () => {
+	const context = { inferenceBaseUrl: "https://cpa.example.com/sub/backend-api/" };
 	const base = {
 		slug: "gpt-5.6-luna",
 		display_name: "Luna",
@@ -122,36 +126,222 @@ describe("toOmpModel", () => {
 	};
 
 	test("maps a CPA model onto an omp provider model", () => {
-		const mapped = toOmpModel({ ...base, supported_reasoning_levels: [{ effort: "low" }, { effort: "high" }] });
+		const mapped = toOmpModel({ ...base, supported_reasoning_levels: [{ effort: "low" }, { effort: "high" }] }, context);
 		expect(mapped?.id).toBe("gpt-5.6-luna");
 		expect(mapped?.name).toBe("Luna");
 		expect(mapped?.reasoning).toBe(true);
 		expect(mapped?.input).toEqual(["text", "image"]);
-		expect(mapped?.cost).toEqual({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
 		expect(mapped?.contextWindow).toBe(272000);
-		expect(mapped?.maxTokens).toBe(16384);
+		expect(mapped?.maxTokens).toBe(128000);
+		expect(mapped?.api).toBe("openai-codex-responses");
+		expect(mapped?.baseUrl).toBe("https://cpa.example.com/sub/backend-api/");
 		expect(mapped?.thinking?.mode).toBe("effort");
 		expect(mapped?.thinking?.efforts.map(String)).toEqual(["low", "high"]);
 	});
 
 	test("treats a model whose only level is none as non-reasoning without an effort ladder", () => {
-		const mapped = toOmpModel({ ...base, supported_reasoning_levels: ["none"] });
+		const mapped = toOmpModel({ ...base, supported_reasoning_levels: ["none"] }, context);
 		expect(mapped?.reasoning).toBe(false);
 		expect(mapped?.thinking).toBeUndefined();
 	});
 
 	test("skips hidden models and empty slugs", () => {
-		expect(toOmpModel({ ...base, visibility: "hide" })).toBeNull();
-		expect(toOmpModel({ ...base, slug: "  ", id: "" })).toBeNull();
+		expect(toOmpModel({ ...base, visibility: "hide" }, context)).toBeNull();
+		expect(toOmpModel({ ...base, slug: "  ", id: "" }, context)).toBeNull();
 	});
 
 	test("falls back to max_context_window, then the default window", () => {
-		expect(toOmpModel({ slug: "a", max_context_window: 400000 })?.contextWindow).toBe(400000);
-		expect(toOmpModel({ slug: "a" })?.contextWindow).toBe(128000);
+		expect(toOmpModel({ slug: "a", max_context_window: 400000 }, context)?.contextWindow).toBe(400000);
+		expect(toOmpModel({ slug: "a" }, context)?.contextWindow).toBe(128000);
 	});
 
 	test("always includes text input even when CPA omits the modality", () => {
-		expect(toOmpModel({ slug: "a", input_modalities: ["image"] })?.input).toEqual(["text", "image"]);
+		expect(toOmpModel({ slug: "a", input_modalities: ["image"] }, context)?.input).toEqual(["text", "image"]);
+	});
+
+	test("sends Claude and Gemini over their own protocols, GPT over the codex one, others and some resellers' models over Responses", () => {
+		const route = (slug: string, display_name?: string) => {
+			const mapped = toOmpModel({ slug, display_name }, context);
+			return [mapped?.api, mapped?.baseUrl];
+		};
+		const claude = ["anthropic-messages", "https://cpa.example.com/sub"];
+		const gemini = ["google-generative-ai", "https://cpa.example.com/sub/v1beta"];
+		const codex = ["openai-codex-responses", "https://cpa.example.com/sub/backend-api/"];
+		const responses = ["openai-responses", "https://cpa.example.com/sub/v1"];
+
+		expect(route("claude-opus-5-6", "Claude Opus 5.6")).toEqual(claude);
+		expect(route("team/claude-opus-5-6")).toEqual(claude);
+		expect(route("gemini-3.5-flash")).toEqual(gemini);
+		expect(route("gpt-6.1-terra")).toEqual(codex);
+		expect(route("team/gpt-6.1-terra")).toEqual(codex);
+
+		for (const slug of ["grok-4.7", "muse-wonder-1.0", "kimi-k2.5", "glm-5.3", "team/deepseek-v4", "gpt-oss-120b"]) {
+			expect(route(slug)).toEqual(responses);
+		}
+
+		expect(route("devin/gpt-6-2-sol")).toEqual(codex);
+		expect(route("copilot/gpt-6.2-sol", "GPT-6.2 Sol")).toEqual(responses);
+		expect(route("team/copilot/gpt-6.2-sol")).toEqual(responses);
+		expect(route("copilot/claude-opus-5.6", "Claude Opus 5.6")).toEqual(responses);
+		expect(route("team/copilot/claude-opus-5.6")).toEqual(responses);
+		expect(route("copilot/gemini-4-argon")).toEqual(gemini);
+		expect(route("devin/gemini-4-argon")).toEqual(responses);
+		expect(route("team/devin/gemini-4-argon")).toEqual(responses);
+		expect(route("devin/claude-opus-5-6")).toEqual(claude);
+
+		// CPA displays an alias under its upstream id.
+		expect(route("my-opus", "claude-opus-5-6")).toEqual(claude);
+		expect(route("team/my-flash", "gemini-3.5-flash")).toEqual(gemini);
+		expect(route("my-grok", "grok-4.7")).toEqual(responses);
+	});
+
+	test("leaves out the output limit only where it is a guess", () => {
+		const omitted = (slug: string) => toOmpModel({ slug }, context)?.omitMaxOutputTokens;
+		expect(omitted("glm-5.3")).toBe(true);
+		expect(omitted("claude-opus-5-6")).toBeUndefined();
+		expect(omitted("gpt-6.1-terra")).toBeUndefined();
+		expect(omitted("devin/gemini-4-argon")).toBe(true);
+		// Without one, CPA would add a lower one.
+		expect(omitted("copilot/claude-opus-5.6")).toBeUndefined();
+	});
+
+	test("takes the efforts from CPA for models on the usual Responses protocol", () => {
+		const mapped = toOmpModel({ slug: "kimi-k3", supported_reasoning_levels: ["low", "high", "max"] }, context);
+		expect(mapped?.thinking?.mode).toBe("effort");
+		expect(mapped?.thinking?.efforts.map(String)).toEqual(["low", "high", "max"]);
+	});
+
+	test("takes the efforts and limits of Copilot's Claude models from CPA", () => {
+		const limits = new Map([["copilot/claude-opus-5.6", { input: 272000, output: 64000 }]]);
+		const mapped = toOmpModel(
+			{ slug: "copilot/claude-opus-5.6", supported_reasoning_levels: ["low", "high"], context_window: 400000 },
+			{ ...context, limits },
+		);
+		expect(mapped).toMatchObject({ reasoning: true, contextWindow: 272000, maxTokens: 64000 });
+		expect(mapped?.thinking?.mode).toBe("effort");
+		expect(mapped?.thinking?.efforts.map(String)).toEqual(["low", "high"]);
+	});
+
+	test("takes the efforts and limits of Devin's Gemini models from CPA", () => {
+		const limits = new Map([["devin/gemini-4-argon", { input: 1048576, output: 65536 }]]);
+		const mapped = toOmpModel(
+			{ slug: "devin/gemini-4-argon", supported_reasoning_levels: ["low", "high"], context_window: 272000 },
+			{ ...context, limits },
+		);
+		expect(mapped).toMatchObject({ reasoning: true, contextWindow: 1048576, maxTokens: 65536 });
+		expect(mapped?.thinking?.mode).toBe("effort");
+		expect(mapped?.thinking?.efforts.map(String)).toEqual(["low", "high"]);
+	});
+
+	test("shows an alias under its own name instead of its upstream id", () => {
+		expect(toOmpModel({ slug: "team/my-opus", display_name: "claude-opus-5-6" }, context)?.name).toBe("team/my-opus");
+		expect(toOmpModel({ slug: "claude-opus-5-6", display_name: "Claude Opus 5.6" }, context)?.name).toBe(
+			"Claude Opus 5.6",
+		);
+	});
+
+	test("takes the efforts of Claude and Gemini from omp's catalog, in the notation of the model", () => {
+		// The levels CPA lists, as of 8.1.43. It lists none for models with a token budget.
+		const levels = ["low", "medium", "high", "xhigh", "max"];
+		const opus = toOmpModel({ slug: "claude-opus-5-6", supported_reasoning_levels: levels }, context);
+		expect(opus?.thinking?.mode).toBe("anthropic-adaptive");
+		expect(opus?.thinking?.efforts.map(String)).toEqual(levels);
+
+		const older = toOmpModel({ slug: "claude-opus-4-5-20251101", supported_reasoning_levels: [] }, context);
+		expect(older?.reasoning).toBe(true);
+		expect(older?.thinking?.mode).toBe("anthropic-budget-effort");
+
+		const flash = toOmpModel({ slug: "gemini-3.5-flash", supported_reasoning_levels: ["low", "high"] }, context);
+		expect(flash?.thinking?.mode).toBe("google-level");
+	});
+
+	test("takes the efforts of a Claude model that omp doesn't know yet from CPA", () => {
+		const mapped = toOmpModel(
+			{ slug: "claude-opus-99", supported_reasoning_levels: ["low", "high", "max", "ultra"] },
+			context,
+		);
+		expect(mapped?.reasoning).toBe(true);
+		expect(mapped?.thinking?.mode).toBe("anthropic-adaptive");
+		expect(mapped?.thinking?.efforts.map(String)).toEqual(["low", "high", "max"]);
+	});
+
+	test("prefers CPA's real limits over those of the GPT template, except for GPT itself", () => {
+		const template = { context_window: 272000, max_context_window: 872000 };
+		const limits = new Map([
+			["gemini-3.5-flash", { input: 1048576, output: 65536 }],
+			["gpt-6.1-sol", { input: 272000, output: 128000 }],
+		]);
+		const flash = toOmpModel({ slug: "gemini-3.5-flash", ...template }, { ...context, limits });
+		expect(flash).toMatchObject({ contextWindow: 1048576, maxTokens: 65536 });
+		expect(flash?.maxContextWindow).toBeUndefined();
+
+		const gpt = toOmpModel(
+			{ slug: "gpt-6.1-sol", context_window: 500000, max_context_window: 872000 },
+			{ ...context, limits },
+		);
+		expect(gpt).toMatchObject({ contextWindow: 500000, maxContextWindow: 872000, maxTokens: 128000 });
+
+		// Copilot allows less than a ChatGPT login.
+		const copilot = toOmpModel(
+			{ slug: "copilot/gpt-6.2-sol", context_window: 500000, max_context_window: 872000 },
+			{ ...context, limits: new Map([["copilot/gpt-6.2-sol", { input: 272000, output: 128000 }]]) },
+		);
+		expect(copilot).toMatchObject({ contextWindow: 272000, maxTokens: 128000 });
+		expect(copilot?.maxContextWindow).toBeUndefined();
+	});
+
+	test("takes the limits from omp's catalog if CPA has none for the model", () => {
+		const alias = { slug: "my-opus", display_name: "claude-opus-5-6", context_window: 272000 };
+		expect(toOmpModel(alias, { ...context, limits: new Map() })).toMatchObject({
+			contextWindow: 1000000,
+			maxTokens: 128000,
+		});
+	});
+
+	test("takes the price from omp's catalog without models.dev, and none for an unknown model", () => {
+		expect(toOmpModel({ slug: "claude-opus-5-6" }, context)?.cost).toMatchObject({ input: 4, output: 20 });
+		expect(toOmpModel({ slug: "a" }, context)?.cost).toEqual({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+	});
+});
+
+describe("completeCost", () => {
+	const rates = { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 0 };
+	const longContext = { inputThreshold: 272000, input: 2, output: 8, cacheRead: 0.2, cacheWrite: 0 };
+	const reference = { cost: { ...rates, longContext } } as Parameters<typeof completeCost>[1];
+
+	test("adds the rates for long prompts only if both sources agree on the usual ones", () => {
+		expect(completeCost(rates, reference)).toEqual({ ...rates, longContext });
+		expect(completeCost({ ...rates, input: 3 }, reference)).toEqual({ ...rates, input: 3 });
+		expect(completeCost(rates, undefined)).toEqual(rates);
+	});
+});
+
+describe("loadMappedModels", () => {
+	/** A CPA that answers both lists, or refuses the one with the limits. */
+	function serve(limitsStatus: number) {
+		return Bun.serve({
+			port: 0,
+			fetch(request) {
+				if (request.headers.get("authorization") !== "Bearer key") return new Response("", { status: 401 });
+				if (new URL(request.url).pathname === "/v1beta/models") {
+					const models = [{ name: "models/gemini-3.5-flash", inputTokenLimit: 900000, outputTokenLimit: 60000 }];
+					return Response.json({ models }, { status: limitsStatus });
+				}
+				return Response.json({ models: [{ slug: "gemini-3.5-flash", context_window: 272000 }] });
+			},
+		});
+	}
+
+	test("combines CPA's two model lists", async () => {
+		using server = serve(200);
+		const { models } = await loadMappedModels(server.url.origin, "key");
+		expect(models[0]).toMatchObject({ contextWindow: 900000, maxTokens: 60000 });
+	});
+
+	test("still lists the models if CPA refuses the list with the limits", async () => {
+		using server = serve(404);
+		const { models } = await loadMappedModels(server.url.origin, "key");
+		expect(models[0]).toMatchObject({ contextWindow: 1048576, maxTokens: 65536 });
 	});
 });
 
@@ -229,12 +419,21 @@ describe("models cache", () => {
 
 	test("round-trips a matching catalog", () => {
 		saveModelsCache(dir, loaded, 1234);
-		expect(loadModelsCache(dir, "https://cpa.example.com/v1")).toEqual({ ...loaded, fetchedAt: 1234 });
+		expect(loadModelsCache(dir, "https://cpa.example.com/v1")).toEqual({
+			...loaded,
+			version: MODELS_CACHE_VERSION,
+			fetchedAt: 1234,
+		});
 	});
 
 	test("invalidates when the baseUrl changes", () => {
 		saveModelsCache(dir, loaded);
 		expect(loadModelsCache(dir, "https://other.example.com/v1")).toBeNull();
+	});
+
+	test("ignores a cache of an older version, whose models lack their protocol", () => {
+		writeFileSync(join(dir, MODELS_CACHE_FILE_NAME), JSON.stringify({ ...loaded, fetchedAt: 1234 }));
+		expect(loadModelsCache(dir, "https://cpa.example.com/v1")).toBeNull();
 	});
 
 	test("returns null for a malformed cache file instead of throwing", () => {
