@@ -51,7 +51,7 @@
     "@oh-my-pi/pi-coding-agent": "19.9.1",
     "@oh-my-pi/pi-utils": "19.9.1",
     "@types/bun": "latest",
-    "typescript": "5.6.3"
+    "typescript": "6.0.3"
   },
   "scripts": {
     "test": "bun test",
