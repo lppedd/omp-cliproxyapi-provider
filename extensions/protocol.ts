@@ -35,9 +35,10 @@ export const CODEX_API = "openai-codex-responses" as const;
  *
  * GitHub Copilot's GPT and Claude models use it too, because CPA would pass on to
  * Copilot what omp only adds for Codex or Claude Code, such as Claude Code's identity
- * in the system prompt. For Copilot, CPA's translation keeps all of Claude's thinking.
- * For Devin and Antigravity it loses all of it, so their Claude models stay on
- * Anthropic's protocol.
+ * in the system prompt. For Copilot, CPA's translation keeps Claude's thinking, except
+ * for the first of two blocks in a row if omp returns the items of the reply without
+ * their ids, as it does in its own chats. For Devin and Antigravity it loses all of
+ * Claude's thinking, so their Claude models stay on Anthropic's protocol.
  *
  * Devin's Gemini models use it because the text of their thinking gets lost over
  * Gemini's protocol. Only its signatures would reach the next request.
