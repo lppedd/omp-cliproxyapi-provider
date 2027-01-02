@@ -229,12 +229,13 @@ stream finishes before the run stops.
 
 ```bash
 bun install
-bun run check      # lint + typecheck + unit tests
-bun run lint:fix   # correct what the linter can correct itself
+bun run check        # format + lint + typecheck + unit tests
+bun run format:fix   # format the code
+bun run lint:fix     # correct what the linter can correct itself
 ```
 
-The linter is the one built into Bun, which needs Bun 1.5.0 or newer. Its rules are in
-`bunfig.toml`.
+The formatter and the linter are those built into Bun, which needs version 1.5.0 or newer.
+Their settings are in `bunfig.toml`.
 
 Verify against a live deployment:
 

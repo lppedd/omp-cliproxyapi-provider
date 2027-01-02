@@ -195,7 +195,10 @@ export type ProviderCost = Pick<ModelCost, "input" | "output" | "cacheRead" | "c
  * higher rates for long prompts. They are only added if both agree on the usual
  * rates, because otherwise one of the two is out of date.
  */
-export function completeCost(cost: ProviderCost | undefined, reference: Model<Api> | undefined): ProviderCost | undefined {
+export function completeCost(
+	cost: ProviderCost | undefined,
+	reference: Model<Api> | undefined,
+): ProviderCost | undefined {
 	const known = reference?.cost;
 	if (!known) return cost;
 	if (cost && (cost.input !== known.input || cost.output !== known.output)) return cost;

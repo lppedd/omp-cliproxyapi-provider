@@ -126,7 +126,10 @@ describe("toOmpModel", () => {
 	};
 
 	test("maps a CPA model onto an omp provider model", () => {
-		const mapped = toOmpModel({ ...base, supported_reasoning_levels: [{ effort: "low" }, { effort: "high" }] }, context);
+		const mapped = toOmpModel(
+			{ ...base, supported_reasoning_levels: [{ effort: "low" }, { effort: "high" }] },
+			context,
+		);
 		expect(mapped?.id).toBe("gpt-5.6-luna");
 		expect(mapped?.name).toBe("Luna");
 		expect(mapped?.reasoning).toBe(true);

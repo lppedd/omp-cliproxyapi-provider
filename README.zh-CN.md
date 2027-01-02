@@ -218,11 +218,12 @@ omp 自带的 `/fast` 会为 omp 分类器判定为 OpenAI 的模型设置 `serv
 
 ```bash
 bun install
-bun run check      # lint + 类型检查 + 单元测试
-bun run lint:fix   # 自动修复 lint 能修复的问题
+bun run check        # 格式检查 + lint + 类型检查 + 单元测试
+bun run format:fix   # 格式化代码
+bun run lint:fix     # 自动修复 lint 能修复的问题
 ```
 
-lint 使用 Bun 内置的检查器，需要 Bun 1.5.0 或更新版本；规则写在 `bunfig.toml` 中。
+格式化和 lint 使用 Bun 内置的工具，需要 Bun 1.5.0 或更新版本；配置写在 `bunfig.toml` 中。
 
 对真实部署进行验证：
 
