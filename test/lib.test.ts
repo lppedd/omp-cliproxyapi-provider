@@ -159,7 +159,7 @@ describe("toOmpModel", () => {
 		expect(toOmpModel({ slug: "a", input_modalities: ["image"] }, context)?.input).toEqual(["text", "image"]);
 	});
 
-	test("sends Claude and Gemini over their own protocols, GPT over the codex one, Copilot's GPT and Claude and others over Responses", () => {
+	test("sends Claude and Gemini over their own protocols, GPT over the codex one, others and some resellers' models over Responses", () => {
 		const route = (slug: string, display_name?: string) => {
 			const mapped = toOmpModel({ slug, display_name }, context);
 			return [mapped?.api, mapped?.baseUrl];
@@ -185,6 +185,8 @@ describe("toOmpModel", () => {
 		expect(route("copilot/claude-opus-5.6", "Claude Opus 5.6")).toEqual(responses);
 		expect(route("team/copilot/claude-opus-5.6")).toEqual(responses);
 		expect(route("copilot/gemini-4-argon")).toEqual(gemini);
+		expect(route("devin/gemini-4-argon")).toEqual(responses);
+		expect(route("team/devin/gemini-4-argon")).toEqual(responses);
 		expect(route("devin/claude-opus-5-6")).toEqual(claude);
 
 		// CPA displays an alias under its upstream id.
@@ -198,6 +200,7 @@ describe("toOmpModel", () => {
 		expect(omitted("glm-5.3")).toBe(true);
 		expect(omitted("claude-opus-5-6")).toBeUndefined();
 		expect(omitted("gpt-6.1-terra")).toBeUndefined();
+		expect(omitted("devin/gemini-4-argon")).toBe(true);
 		// Without one, CPA would add a lower one.
 		expect(omitted("copilot/claude-opus-5.6")).toBeUndefined();
 	});
@@ -215,6 +218,17 @@ describe("toOmpModel", () => {
 			{ ...context, limits },
 		);
 		expect(mapped).toMatchObject({ reasoning: true, contextWindow: 272000, maxTokens: 64000 });
+		expect(mapped?.thinking?.mode).toBe("effort");
+		expect(mapped?.thinking?.efforts.map(String)).toEqual(["low", "high"]);
+	});
+
+	test("takes the efforts and limits of Devin's Gemini models from CPA", () => {
+		const limits = new Map([["devin/gemini-4-argon", { input: 1048576, output: 65536 }]]);
+		const mapped = toOmpModel(
+			{ slug: "devin/gemini-4-argon", supported_reasoning_levels: ["low", "high"], context_window: 272000 },
+			{ ...context, limits },
+		);
+		expect(mapped).toMatchObject({ reasoning: true, contextWindow: 1048576, maxTokens: 65536 });
 		expect(mapped?.thinking?.mode).toBe("effort");
 		expect(mapped?.thinking?.efforts.map(String)).toEqual(["low", "high"]);
 	});

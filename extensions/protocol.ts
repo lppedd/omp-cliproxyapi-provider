@@ -6,8 +6,8 @@
  * Responses protocol. For Claude and Gemini that translation is lossy: of two
  * Claude thinking blocks in a row, only the second one survives into the next
  * request. CPA serves both vendors' native protocols too, which need no
- * translation. The Claude models of GitHub Copilot are an exception, see
- * `RESPONSES_API`.
+ * translation. The Claude models of GitHub Copilot and the Gemini models of Devin
+ * are exceptions, see `RESPONSES_API`.
  *
  * All other models stay on the Responses protocol. CPA passes it on to Grok, Muse
  * and Kimi, and translates it to Chat Completions for services that are added as
@@ -38,6 +38,9 @@ export const CODEX_API = "openai-codex-responses" as const;
  * in the system prompt. For Copilot, CPA's translation keeps all of Claude's thinking.
  * For Devin and Antigravity it loses all of it, so their Claude models stay on
  * Anthropic's protocol.
+ *
+ * Devin's Gemini models use it because the text of their thinking gets lost over
+ * Gemini's protocol. Only its signatures would reach the next request.
  */
 export const RESPONSES_API = "openai-responses" as const;
 
@@ -59,9 +62,9 @@ const NATIVE_PROTOCOLS: readonly NativeProtocol[] = [
 /** The open gpt-oss models aren't served by Codex, but by other vendors. */
 const GPT_PATTERN = /^(?:gpt-(?!oss)|chatgpt-|codex-|o\d)/i;
 
-/** Whether GitHub Copilot serves the model. CPA lists those as `copilot/gpt-6.2-sol`. */
-function isCopilotModel(id: string): boolean {
-	return id.split("/").slice(0, -1).includes("copilot");
+/** Whether the reseller serves the model. CPA lists those of GitHub Copilot as `copilot/gpt-6.2-sol`. */
+function isServedBy(reseller: "copilot" | "devin", id: string): boolean {
+	return id.split("/").slice(0, -1).includes(reseller);
 }
 
 export interface ModelRoute {
@@ -111,14 +114,16 @@ export function routeModel(id: string, displayName: string | undefined, inferenc
 		const upstreamId = candidates.find((candidate) => protocol.pattern.test(candidate));
 		if (!upstreamId) continue;
 		const vendorModel = findVendorModel([protocol.catalogProvider], upstreamId);
-		const isTranslated = protocol.api === "anthropic-messages" && isCopilotModel(id);
+		const isCopilotClaude = protocol.api === "anthropic-messages" && isServedBy("copilot", id);
+		const isDevinGemini = protocol.api === "google-generative-ai" && isServedBy("devin", id);
+		const isTranslated = isCopilotClaude || isDevinGemini;
 		return {
 			...(isTranslated
 				? { api: RESPONSES_API, baseUrl: `${root}/v1` }
 				: { api: protocol.api, baseUrl: `${root}${protocol.path}` }),
 			isNative: !isTranslated,
 			isGpt: false,
-			needsOutputLimit: isTranslated,
+			needsOutputLimit: isCopilotClaude,
 			vendorModel,
 			reference: vendorModel ?? resolveModelReference(upstreamId, getBundledModelReferenceIndex()),
 			upstreamId,
@@ -128,7 +133,7 @@ export function routeModel(id: string, displayName: string | undefined, inferenc
 	const gptId = candidates.find((candidate) => GPT_PATTERN.test(candidate));
 	const upstreamId = gptId ?? candidates[candidates.length - 1]!;
 	const vendorModel = gptId ? findVendorModel(["openai-codex", "openai"], gptId) : undefined;
-	const isGpt = gptId !== undefined && !isCopilotModel(id);
+	const isGpt = gptId !== undefined && !isServedBy("copilot", id);
 	return {
 		...(isGpt ? { api: CODEX_API, baseUrl: inferenceBaseUrl } : { api: RESPONSES_API, baseUrl: `${root}/v1` }),
 		isNative: false,
