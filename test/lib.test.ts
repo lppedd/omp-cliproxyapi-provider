@@ -329,6 +329,15 @@ describe("toOmpModel", () => {
 				expect(replies[0]).toMatchObject({ reasoning_content: "A thought" });
 				expect(replies[1]).not.toHaveProperty("reasoning_content");
 			});
+
+			test(`marks the end of the chat for the prompt cache, with CPA at ${baseUrl}`, async () => {
+				const requests = await send(baseUrl, {});
+				expect(JSON.stringify(requests).match(/cache_control/g)).toHaveLength(1);
+				expect(requests[0]!.messages.at(-1)).toMatchObject({
+					role: "tool",
+					content: [{ type: "text", text: "ok", cache_control: { type: "ephemeral" } }],
+				});
+			});
 		}
 	});
 

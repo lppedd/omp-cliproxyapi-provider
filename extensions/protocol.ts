@@ -284,6 +284,10 @@ export const SERVICE_COMPAT: OpenAICompat = {
 	replayReasoningContent: true,
 	// Without it, omp sends requests of its own to find out how the service takes the effort.
 	thinkingFormat: "openai",
+	// Marks the end of the chat for the prompt cache. Many services cache nothing of a Claude request without it, and
+	// every request would cost the full price for the whole chat. Single requests get the mark too, so they cost a
+	// little more. By itself, omp only does this for a few services that it knows, such as OpenRouter.
+	cacheControlFormat: "anthropic",
 	// omp asks services not to store the chat, but only OpenAI itself knows this field.
 	supportsStore: false,
 	// Otherwise, omp simplifies the tools for a CPA on the same computer, as local models need it.
