@@ -5,11 +5,7 @@
 
 import { Database } from "bun:sqlite";
 import type { ExtensionAPI, ProviderConfig, ProviderModelConfig } from "@oh-my-pi/pi-coding-agent";
-import {
-	type OAuthCredentials,
-	type OAuthLoginCallbacks,
-	SqliteAuthCredentialStore,
-} from "@oh-my-pi/pi-ai";
+import { type OAuthCredentials, type OAuthLoginCallbacks, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
 import { getAgentDbPath } from "@oh-my-pi/pi-utils";
 import {
 	CONFIG_FILE_NAME,

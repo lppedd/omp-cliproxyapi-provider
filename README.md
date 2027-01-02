@@ -7,8 +7,6 @@ Port of [`@router-for-me/pi-cliproxyapi-provider`](https://github.com/router-for
 deployment serves, registers them as a provider, and adds a Fast-mode priority
 tier, request pausing, catalog refresh, and an elapsed/TPS footer.
 
-> 中文文档: [README.zh-CN.md](./README.zh-CN.md)
-
 ## Features
 
 | Feature | Command / behavior |
@@ -229,8 +227,13 @@ stream finishes before the run stops.
 
 ```bash
 bun install
-bun run check      # typecheck + unit tests
+bun run check        # format + lint + typecheck + unit tests
+bun run format:fix   # format the code
+bun run lint:fix     # correct what the linter can correct itself
 ```
+
+The formatter and the linter are those built into Bun, which needs version 1.5.0 or newer.
+Their settings are in `bunfig.toml`.
 
 Verify against a live deployment:
 

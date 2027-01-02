@@ -263,7 +263,7 @@ export function loadConfigFile(agentDir: string): CliproxyConfigFile {
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
 			throw new Error(`${CONFIG_FILE_NAME} must contain a JSON object`);
 		}
-		return parsed as CliproxyConfigFile;
+		return parsed;
 	} catch (error) {
 		const err = error as NodeJS.ErrnoException;
 		if (err.code !== "ENOENT") {
@@ -314,7 +314,7 @@ export function saveModelsCache(agentDir: string, loaded: MappedModels, fetchedA
 }
 
 export function resolveIdentity(agentDir: string): ResolvedIdentity {
-	let file: CliproxyConfigFile = {};
+	let file: CliproxyConfigFile;
 	try {
 		file = loadConfigFile(agentDir);
 	} catch {
@@ -385,14 +385,19 @@ export function resolveConnection(
 	agentDir: string,
 	stored: { baseUrl?: string; apiKey?: string } | null = null,
 ): ResolvedConnection | null {
-	let file: CliproxyConfigFile = {};
+	let file: CliproxyConfigFile;
 	try {
 		file = loadConfigFile(agentDir);
 	} catch {
 		file = {};
 	}
 
-	const baseUrlInput = firstNonEmpty(process.env.CLIPROXYAPI_BASE_URL, file.baseUrl, stored?.baseUrl, DEFAULT_BASE_URL)!;
+	const baseUrlInput = firstNonEmpty(
+		process.env.CLIPROXYAPI_BASE_URL,
+		file.baseUrl,
+		stored?.baseUrl,
+		DEFAULT_BASE_URL,
+	)!;
 	const apiKey = firstNonEmpty(process.env.CLIPROXYAPI_API_KEY, file.apiKey, stored?.apiKey);
 	if (!apiKey) {
 		return null;
@@ -530,8 +535,7 @@ export function toOmpModel(model: CodexClientModel, context: ModelMappingContext
 		cost: cost ?? { ...ZERO_COST },
 		contextWindow,
 		...(extendedWindow && extendedWindow > contextWindow ? { maxContextWindow: extendedWindow } : {}),
-		maxTokens:
-			limits?.output ?? positive(model.max_tokens) ?? positive(reference?.maxTokens) ?? DEFAULT_MAX_TOKENS,
+		maxTokens: limits?.output ?? positive(model.max_tokens) ?? positive(reference?.maxTokens) ?? DEFAULT_MAX_TOKENS,
 		// For services added to CPA, the limit is only a guess. If it's too low, it would cut off long replies, and if
 		// it's too high, the service could refuse the request. Without one, the service uses its own.
 		...(route.api === RESPONSES_API && !route.needsOutputLimit ? { omitMaxOutputTokens: true } : {}),
@@ -726,8 +730,7 @@ function uniqueStrings(values: string[]): string[] {
 function preferredProvidersForModel(modelId: string): string[] {
 	const normalizedId = stripModelNamespace(modelId);
 	const namespace = modelId.trim().toLowerCase().match(MODEL_NAMESPACE_PREFIX)?.[1];
-	const familyProviders =
-		MODEL_PROVIDER_PREFERENCES.find(({ pattern }) => pattern.test(normalizedId))?.providers ?? [];
+	const familyProviders = MODEL_PROVIDER_PREFERENCES.find(({ pattern }) => pattern.test(normalizedId))?.providers ?? [];
 	return uniqueStrings([namespace ?? "", ...familyProviders]);
 }
 

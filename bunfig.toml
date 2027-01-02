@@ -1,0 +1,15 @@
+[fmt]
+useTabs = true
+printWidth = 120
+quoteProps = "consistent"
+endOfLine = "auto"
+
+[lint]
+# Also run the rules that need types, such as the one for promises that nobody awaits.
+typeAware = true
+
+[lint.rules]
+# An `async` method without `await` still turns everything it throws into a rejected promise.
+"@typescript-eslint/require-await" = "off"
+"@typescript-eslint/consistent-type-imports" = ["error", { fixStyle = "inline-type-imports" }]
+"@typescript-eslint/no-import-type-side-effects" = "error"

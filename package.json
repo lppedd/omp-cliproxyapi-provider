@@ -25,12 +25,8 @@
     "cliproxyapi.example.json",
     "extensions",
     "README.md",
-    "README.zh-CN.md",
     "LICENSE"
   ],
-  "publishConfig": {
-    "access": "public"
-  },
   "omp": {
     "extensions": [
       "./extensions/index.ts",
@@ -51,12 +47,16 @@
     "@oh-my-pi/pi-coding-agent": "19.9.1",
     "@oh-my-pi/pi-utils": "19.9.1",
     "@types/bun": "latest",
-    "typescript": "5.6.3"
+    "typescript": "6.0.3"
   },
   "scripts": {
     "test": "bun test",
     "typecheck": "tsc --noEmit",
-    "check": "bun run typecheck && bun test"
+    "format:check": "bun fmt --check extensions test",
+    "format:fix": "bun fmt extensions test",
+    "lint:check": "bun lint --max-warnings 0",
+    "lint:fix": "bun lint --max-warnings 0 --fix",
+    "check": "bun run format:check && bun run lint:check && bun run typecheck && bun test"
   },
   "peerDependenciesMeta": {
     "@oh-my-pi/pi-agent-core": {

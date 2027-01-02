@@ -37,7 +37,7 @@ function createHarness(agentDir: string) {
 			theme: { fg: (_color: string, text: string) => text },
 		},
 		model: undefined,
-	} as unknown as Parameters<CapturedCommand["handler"]>[1];
+	};
 
 	const deps: RegistrationTarget = {
 		pi,
@@ -54,7 +54,7 @@ function createHarness(agentDir: string) {
 
 function readConfig(agentDir: string): Record<string, unknown> {
 	try {
-		return JSON.parse(readFileSync(join(agentDir, CONFIG_FILE_NAME), "utf8"));
+		return JSON.parse(readFileSync(join(agentDir, CONFIG_FILE_NAME), "utf8")) as Record<string, unknown>;
 	} catch {
 		return {};
 	}

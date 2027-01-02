@@ -34,10 +34,7 @@ export function publishStatus(ctx: ExtensionContext, deps: CommandDeps): void {
 		"cliproxyapi-fast",
 		deps.fastState.isEnabled() ? ctx.ui.theme.fg("accent", fastLabel) : ctx.ui.theme.fg("dim", fastLabel),
 	);
-	ctx.ui.setStatus(
-		"cliproxyapi-pause",
-		agentPauseGate.paused ? ctx.ui.theme.fg("warning", "Paused") : undefined,
-	);
+	ctx.ui.setStatus("cliproxyapi-pause", agentPauseGate.paused ? ctx.ui.theme.fg("warning", "Paused") : undefined);
 }
 
 export function clearStatus(pi: ExtensionAPI): void {
@@ -128,10 +125,7 @@ function registerFastCommand(pi: ExtensionAPI, deps: CommandDeps): void {
 				// rolls back all three views: in-memory behavior, the persisted
 				// preference, and the registered catalog.
 				try {
-					const connection = resolveConnection(
-						deps.agentDir,
-						readStoredConnection(deps.agentDir, deps.providerId),
-					);
+					const connection = resolveConnection(deps.agentDir, readStoredConnection(deps.agentDir, deps.providerId));
 					if (connection) {
 						await refreshAndRegister(
 							deps,
@@ -160,7 +154,9 @@ function registerFastCommand(pi: ExtensionAPI, deps: CommandDeps): void {
 				const currentModel = ctx.model;
 				if (
 					enabled &&
-					(!currentModel || currentModel.provider !== deps.providerId || !deps.fastState.isModelSupported(currentModel.id))
+					(!currentModel ||
+						currentModel.provider !== deps.providerId ||
+						!deps.fastState.isModelSupported(currentModel.id))
 				) {
 					ctx.ui.notify("Fast mode is enabled globally, but the current model does not support it.", "warning");
 				} else {

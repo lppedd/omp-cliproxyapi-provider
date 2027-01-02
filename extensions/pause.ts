@@ -28,7 +28,9 @@ export function registerPauseBinding(pi: ExtensionAPI, agentDir: string): void {
 		try {
 			paused = resolvePauseDefault(agentDir);
 		} catch (error) {
-			logWarn(`invalid pause configuration (${error instanceof Error ? error.message : String(error)}); using pause=false`);
+			logWarn(
+				`invalid pause configuration (${error instanceof Error ? error.message : String(error)}); using pause=false`,
+			);
 		}
 		if (paused) agentPauseGate.pause();
 	});
