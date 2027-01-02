@@ -3,6 +3,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
+	type AssistantMessage,
+	type SimpleStreamOptions,
+	streamSimple,
+	THINKING_EFFORTS,
+	type ToolResultMessage,
+} from "@oh-my-pi/pi-ai";
+import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import {
 	buildThinking,
 	CONFIG_FILE_NAME,
 	codexModelId,
@@ -25,6 +33,11 @@ import {
 import { completeCost } from "../extensions/protocol.ts";
 
 let dir: string;
+
+/** omp's constant for the name of an effort. */
+function effort(name: string) {
+	return THINKING_EFFORTS.find((known) => String(known) === name)!;
+}
 
 beforeEach(() => {
 	dir = mkdtempSync(join(tmpdir(), "cliproxyapi-lib-"));
@@ -198,6 +211,136 @@ describe("toOmpModel", () => {
 		expect(route("my-grok", "grok-4.7")).toEqual(responses);
 	});
 
+	test("sends the Claude models of an OpenAI-compatible service over Chat Completions, but not its Gemini models", () => {
+		const route = (slug: string, owner: string, display_name?: string) =>
+			toOmpModel({ slug, display_name }, { ...context, owners: new Map([[slug, owner]]) })?.api;
+		expect(route("claude-opus-5-6", "my-service")).toBe("openai-completions");
+		expect(route("team/claude-opus-5-6-work", "my-service")).toBe("openai-completions");
+		expect(route("gemini-3.5-flash", "my-service")).toBe("google-generative-ai");
+
+		for (const owner of [
+			"anthropic",
+			"antigravity",
+			"google",
+			"openai",
+			"xai",
+			"meta",
+			"copilot",
+			"devin",
+			"cognition",
+			"",
+		]) {
+			expect(route("claude-opus-5-6", owner)).toBe("anthropic-messages");
+		}
+		expect(route("my-opus", "anthropic", "claude-opus-5-6")).toBe("anthropic-messages");
+		// The id is enough to recognize Copilot and Devin.
+		expect(route("copilot/claude-opus-5.6", "other")).toBe("openai-responses");
+		expect(route("devin/claude-opus-5-6", "other")).toBe("anthropic-messages");
+	});
+
+	test("lists Claude's efforts for a service's models, but only sends those that CPA lists", () => {
+		const map = (slug: string, supported_reasoning_levels = ["low", "medium", "high"]) =>
+			toOmpModel({ slug, supported_reasoning_levels }, { ...context, owners: new Map([[slug, "my-service"]]) });
+		expect(map("claude-opus-5-6")?.thinking).toEqual({
+			mode: "effort",
+			efforts: ["low", "medium", "high", "xhigh", "max"].map(effort),
+			effortMap: { xhigh: "high", max: "high" },
+			defaultLevel: effort("medium"),
+		});
+		// CPA would answer with an error to one below its lowest.
+		expect(map("claude-sonnet-4-5")?.thinking?.effortMap).toEqual({ minimal: "low", xhigh: "high" });
+		expect(map("claude-opus-5-6", ["high", "xhigh", "max"])?.thinking?.effortMap).toEqual({
+			low: "high",
+			medium: "high",
+		});
+		// An empty list means a token budget, which CPA makes of any effort.
+		expect(map("claude-opus-5-6", [])?.thinking?.effortMap).toStrictEqual({});
+		// CPA lists efforts for every model of a service, also for those that can't think.
+		expect(map("claude-3-5-haiku-20241022")).toMatchObject({ reasoning: false, thinking: undefined });
+	});
+
+	describe("a request to a service's Claude model", () => {
+		interface ServiceRequest {
+			messages: Array<{ role: string }>;
+		}
+
+		const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 };
+		const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+
+		/** What omp sends after a tool call with thinking and one without. */
+		async function send(baseUrl: string, options: SimpleStreamOptions) {
+			const requests: ServiceRequest[] = [];
+			using server = Bun.serve({
+				port: 0,
+				async fetch(request) {
+					requests.push((await request.json()) as ServiceRequest);
+					const chunk = { choices: [{ index: 0, delta: { content: "Done." }, finish_reason: "stop" }] };
+					return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+						headers: { "content-type": "text/event-stream" },
+					});
+				},
+			});
+			const spec = toOmpModel(
+				{ slug: "claude-opus-5-6", supported_reasoning_levels: ["low", "medium", "high"] },
+				{ inferenceBaseUrl: `${baseUrl}/backend-api/`, owners: new Map([["claude-opus-5-6", "my-service"]]) },
+			)!;
+			// The compat settings of a remote address, but a request to the server above
+			const model = { ...buildModel({ ...spec, provider: "cliproxyapi" }), baseUrl: `${server.url.origin}/v1` };
+			const reply = (id: string, thinking?: string): AssistantMessage => ({
+				role: "assistant",
+				api: model.api,
+				provider: model.provider,
+				model: model.id,
+				content: [
+					...(thinking ? [{ type: "thinking" as const, thinking, thinkingSignature: "reasoning_content" }] : []),
+					{ type: "toolCall", id, name: "read", arguments: {} },
+				],
+				usage: { ...usage, cost },
+				stopReason: "toolUse",
+				timestamp: 1,
+			});
+			const result = (toolCallId: string): ToolResultMessage => ({
+				role: "toolResult",
+				toolCallId,
+				toolName: "read",
+				content: [{ type: "text", text: "ok" }],
+				isError: false,
+				timestamp: 1,
+			});
+			const messages = [
+				{ role: "user" as const, content: "Hi", timestamp: 1 },
+				reply("call_1", "A thought"),
+				result("call_1"),
+				reply("call_2"),
+				result("call_2"),
+			];
+			await streamSimple(model, { messages }, { apiKey: "key", ...options }).result();
+			return requests;
+		}
+
+		for (const baseUrl of ["http://127.0.0.1:8317", "https://cpa.example.com"]) {
+			test(`returns the thinking only where there was some, with CPA at ${baseUrl}`, async () => {
+				const requests = await send(baseUrl, { reasoning: effort("max") });
+				// omp doesn't try out how the service takes the effort.
+				expect(requests).toHaveLength(1);
+				expect(requests[0]).toMatchObject({ reasoning_effort: "high" });
+				expect(requests[0]).not.toHaveProperty("store");
+				const replies = requests[0]!.messages.filter((message) => message.role === "assistant");
+				expect(replies[0]).toMatchObject({ reasoning_content: "A thought" });
+				expect(replies[1]).not.toHaveProperty("reasoning_content");
+			});
+
+			test(`marks the end of the chat for the prompt cache, with CPA at ${baseUrl}`, async () => {
+				const requests = await send(baseUrl, {});
+				expect(JSON.stringify(requests).match(/cache_control/g)).toHaveLength(1);
+				expect(requests[0]!.messages.at(-1)).toMatchObject({
+					role: "tool",
+					content: [{ type: "text", text: "ok", cache_control: { type: "ephemeral" } }],
+				});
+			});
+		}
+	});
+
 	test("leaves out the output limit only where it is a guess", () => {
 		const omitted = (slug: string) => toOmpModel({ slug }, context)?.omitMaxOutputTokens;
 		expect(omitted("glm-5.3")).toBe(true);
@@ -206,6 +349,8 @@ describe("toOmpModel", () => {
 		expect(omitted("devin/gemini-4-argon")).toBe(true);
 		// Without one, CPA would add a lower one.
 		expect(omitted("copilot/claude-opus-5.6")).toBeUndefined();
+		const owners = new Map([["claude-opus-5-6", "my-service"]]);
+		expect(toOmpModel({ slug: "claude-opus-5-6" }, { ...context, owners })?.omitMaxOutputTokens).toBeUndefined();
 	});
 
 	test("takes the efforts from CPA for models on the usual Responses protocol", () => {
@@ -320,31 +465,39 @@ describe("completeCost", () => {
 });
 
 describe("loadMappedModels", () => {
-	/** A CPA that answers both lists, or refuses the one with the limits. */
-	function serve(limitsStatus: number) {
+	/** A CPA that answers all lists, or refuses those with the limits and the owners. */
+	function serve(detailsStatus: number) {
 		return Bun.serve({
 			port: 0,
 			fetch(request) {
 				if (request.headers.get("authorization") !== "Bearer key") return new Response("", { status: 401 });
-				if (new URL(request.url).pathname === "/v1beta/models") {
+				const url = new URL(request.url);
+				if (url.pathname === "/v1beta/models") {
 					const models = [{ name: "models/gemini-3.5-flash", inputTokenLimit: 900000, outputTokenLimit: 60000 }];
-					return Response.json({ models }, { status: limitsStatus });
+					return Response.json({ models }, { status: detailsStatus });
 				}
-				return Response.json({ models: [{ slug: "gemini-3.5-flash", context_window: 272000 }] });
+				if (!url.searchParams.has("client_version")) {
+					const data = [{ id: "claude-opus-5-6", owned_by: "my-service" }, { id: "gemini-3.5-flash" }];
+					return Response.json({ data }, { status: detailsStatus });
+				}
+				const models = [{ slug: "gemini-3.5-flash", context_window: 272000 }, { slug: "claude-opus-5-6" }];
+				return Response.json({ models });
 			},
 		});
 	}
 
-	test("combines CPA's two model lists", async () => {
+	test("combines CPA's three model lists", async () => {
 		using server = serve(200);
 		const { models } = await loadMappedModels(server.url.origin, "key");
 		expect(models[0]).toMatchObject({ contextWindow: 900000, maxTokens: 60000 });
+		expect(models[1]).toMatchObject({ api: "openai-completions", baseUrl: `${server.url.origin}/v1` });
 	});
 
-	test("still lists the models if CPA refuses the list with the limits", async () => {
+	test("still lists the models if CPA refuses the lists with the limits and the owners", async () => {
 		using server = serve(404);
 		const { models } = await loadMappedModels(server.url.origin, "key");
 		expect(models[0]).toMatchObject({ contextWindow: 1048576, maxTokens: 65536 });
+		expect(models[1]).toMatchObject({ api: "anthropic-messages" });
 	});
 });
 

@@ -105,7 +105,7 @@ Find the provider on the left, and the kind of model at the top:
 | Antigravity | Anthropic Messages | Google Gemini | – | OpenAI Responses |
 | GitHub Copilot | **OpenAI Responses** | Google Gemini | **OpenAI Responses** | OpenAI Responses |
 | Devin | Anthropic Messages | **OpenAI Responses** | OpenAI Codex | OpenAI Responses |
-| OpenAI-compatible services | Anthropic Messages | Google Gemini | OpenAI Codex | OpenAI Responses |
+| OpenAI-compatible services | **Chat Completions** | Google Gemini | OpenAI Codex | OpenAI Responses |
 
 - **Bold**: an exception. Other providers use another protocol for these models.
 - **–**: CPA usually has no such models for this provider.
@@ -116,19 +116,28 @@ The open gpt-oss models count as other models.
 If you rename a model of an OpenAI-compatible service in CPA, start the new name with the original one, as in
 `claude-opus-5-6-work`. Otherwise, the plugin can't recognize it and uses the protocol for other models.
 
+Don't give an OpenAI-compatible service the name of another provider in CPA, such as `anthropic`, `openai` or
+`copilot`. The plugin would take its Claude models for those of that provider, and they would lose their
+earlier thinking.
+
 ### Why these protocols
 
 - **Claude models use Anthropic Messages.** With OpenAI Codex, CPA drops the first of two thinking blocks in
   a row. With OpenAI Responses, it loses all thinking of Devin's and Antigravity's Claude models.
 - **Copilot's Claude and GPT models use OpenAI Responses.** With the other protocols, omp adds data that is
-  only meant for Claude Code or Codex, and CPA would send it to Copilot. The drawback: if
-  you chat in omp itself, Claude loses the first of two thinking blocks in a row.
+  only meant for Claude Code or Codex, and CPA would send it to Copilot.
+- **Claude models of OpenAI-compatible services use Chat Completions.** These services use it too, so CPA
+  translates nothing, and all thinking is kept. With Anthropic Messages, CPA drops it.
 - **Devin's Gemini models use OpenAI Responses.** With Google Gemini, CPA loses the text of their thinking.
 - **All other models use OpenAI Responses.** With OpenAI Codex, omp sends the system prompt in a way
   that some services refuse.
 
-**Known problem:** Claude and Gemini models of OpenAI-compatible services can lose their earlier thinking,
-because CPA drops it when it translates their requests.
+**Known problem:** Gemini models of OpenAI-compatible services lose the text of their earlier thinking, because
+CPA drops it with Google Gemini. OpenAI Responses would be worse: it loses the signatures of tool calls, and
+Google refuses requests to Gemini 3 and newer without them.
+
+By default, CPA only allows the thinking levels low, medium and high for Claude models of OpenAI-compatible
+services, so the plugin sends higher levels as high. You can allow others in CPA.
 
 ### Paths on CPA
 
@@ -141,13 +150,14 @@ If a reverse proxy is in front of CPA, it must let these paths through:
 | Google Gemini | `/v1beta/models/…` | `google-generative-ai` |
 | OpenAI Codex | `/backend-api/codex/responses` | `openai-codex-responses` |
 | OpenAI Responses | `/v1/responses` | `openai-responses` |
+| Chat Completions | `/v1/chat/completions` | `openai-completions` |
 
 ## Where the details of a model come from
 
 | Detail | Source |
 | --- | --- |
 | Context window | For models that use OpenAI Codex: CPA's list of models at `/v1/models`. For all others: CPA's list at `/v1beta/models`, because the first one is often wrong for them. If a model isn't there, omp's catalog. |
-| Thinking levels | For models that use Anthropic Messages or Google Gemini: omp's catalog, or CPA if the model isn't there. For all others: CPA. |
+| Thinking levels | For models that use Anthropic Messages, Google Gemini or Chat Completions: omp's catalog, or CPA if the model isn't there. For all others: CPA. |
 | Prices | [models.dev](https://models.dev), or else omp's catalog. If neither knows the model, the price is 0. |
 
 The plugin saves the list of models, so that omp starts without waiting for CPA. Only the first start

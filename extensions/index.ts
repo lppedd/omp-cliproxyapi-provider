@@ -15,6 +15,7 @@ import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@oh-my-pi
 import { registerCommands, publishStatus, resolveFastPreference } from "./commands.ts";
 import { CONFIG_FILE_NAME, isUnauthorizedModelsError, resolveConnection, resolveIdentity } from "./lib.ts";
 import { registerPauseBinding } from "./pause.ts";
+import { registerReasoningIds } from "./reasoning.ts";
 import {
 	FastState,
 	logInfo,
@@ -49,6 +50,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
 
 	registerPauseBinding(pi, agentDir);
 	registerFastMode(pi, identity.providerId, fastState);
+	registerReasoningIds(pi, identity.providerId);
 	registerCommands(pi, target);
 
 	pi.on("session_start", (_event, ctx: ExtensionContext) => publishStatus(ctx, target));

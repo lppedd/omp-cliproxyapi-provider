@@ -10,13 +10,23 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type Api, THINKING_EFFORTS, type ThinkingConfig } from "@oh-my-pi/pi-ai";
-import { completeCost, isModelId, nativeThinking, type ProviderCost, RESPONSES_API, routeModel } from "./protocol.ts";
+import type { OpenAICompat } from "@oh-my-pi/pi-catalog/types";
+import {
+	completeCost,
+	isModelId,
+	nativeThinking,
+	type ProviderCost,
+	RESPONSES_API,
+	routeModel,
+	SERVICE_COMPAT,
+	serviceThinking,
+} from "./protocol.ts";
 
 /** A single model definition accepted by `pi.registerProvider()`. */
 export interface OmpProviderModel {
 	id: string;
 	name: string;
-	/** Claude and Gemini use their own protocols, GPT the codex one, everything else the usual Responses one, with exceptions for Copilot. */
+	/** Claude and Gemini use their own protocols, GPT the codex one, everything else the usual Responses one, with exceptions, see `RESPONSES_API` and `COMPLETIONS_API`. */
 	api: Api;
 	/** Each protocol has its own path on CPA. */
 	baseUrl: string;
@@ -32,6 +42,8 @@ export interface OmpProviderModel {
 	maxTokens: number;
 	/** Keeps omp from sending `maxTokens` with each request. */
 	omitMaxOutputTokens?: boolean;
+	/** How omp fills in a request, where its own rules don't fit. */
+	compat?: OpenAICompat;
 }
 
 export const DEFAULT_PROVIDER_ID = "cliproxyapi";
@@ -41,8 +53,8 @@ export const CONFIG_FILE_NAME = "cliproxyapi.json";
 export const MODELS_CACHE_FILE_NAME = "cliproxyapi-models.json";
 export const CLIENT_VERSION = "omp";
 export const MODELS_REQUEST_TIMEOUT_MS = 60_000;
-/** Shorter than the 15 seconds that omp waits for `fetchDynamicModels`. */
-export const LIMITS_REQUEST_TIMEOUT_MS = 5_000;
+/** For CPA's other two lists. Shorter than the 15 seconds that omp waits for `fetchDynamicModels`. */
+export const DETAILS_REQUEST_TIMEOUT_MS = 5_000;
 
 /** Keep login credentials effectively permanent; reconfigure via /login. */
 export const CREDENTIAL_TTL_MS = 100 * 365 * 24 * 60 * 60 * 1000;
@@ -125,8 +137,8 @@ export interface ModelsCacheFile extends MappedModels {
 	fetchedAt: number;
 }
 
-/** Raised when the shape of the cached models changes, so that an update never reuses older ones. */
-export const MODELS_CACHE_VERSION = 3;
+/** Raised when the plugin describes models in another way, so that an update never reuses older ones. */
+export const MODELS_CACHE_VERSION = 5;
 
 interface ModelsDevCostPayload {
 	input?: unknown;
@@ -193,11 +205,13 @@ export function firstNonEmpty(...values: Array<string | undefined | null>): stri
  * - /backend-api kept as-is for inference
  * - /v1 rewritten to /backend-api for inference
  * - models always at {root}/v1/models?client_version=omp
+ * - owners always at {root}/v1/models
  * - limits always at {root}/v1beta/models
  */
 export function resolveEndpoints(baseUrlInput: string): {
 	inferenceBaseUrl: string;
 	modelsUrl: string;
+	ownersUrl: string;
 	limitsUrl: string;
 	rootOrigin: string;
 } {
@@ -230,6 +244,7 @@ export function resolveEndpoints(baseUrlInput: string): {
 	return {
 		inferenceBaseUrl,
 		modelsUrl,
+		ownersUrl: `${url.origin}${modelsPath}`,
 		limitsUrl: `${url.origin}${rootPath}/v1beta/models`,
 		rootOrigin: url.origin,
 	};
@@ -474,6 +489,8 @@ export interface ModelMappingContext {
 	inferenceBaseUrl: string;
 	/** From CPA's Gemini model list, by model id. */
 	limits?: ReadonlyMap<string, ModelLimits>;
+	/** From CPA's usual model list, by model id. */
+	owners?: ReadonlyMap<string, string>;
 	costCatalog?: ModelsDevCostCatalog;
 	fastMode?: boolean;
 }
@@ -495,7 +512,7 @@ export function toOmpModel(model: CodexClientModel, context: ModelMappingContext
 	}
 
 	const displayName = (model.display_name ?? model.name ?? "").trim() || undefined;
-	const route = routeModel(id, displayName, context.inferenceBaseUrl);
+	const route = routeModel(id, displayName, context.inferenceBaseUrl, context.owners?.get(id));
 	const { reference } = route;
 	const limits = context.limits?.get(id);
 	const efforts = extractReasoningEfforts(model);
@@ -515,12 +532,16 @@ export function toOmpModel(model: CodexClientModel, context: ModelMappingContext
 
 	// An empty list means that the model thinks with a token budget. If CPA knows of no thinking at all, the list has
 	// the levels of the GPT template instead, so for Claude and Gemini omp's catalog has the last word.
-	const { isNative } = route;
+	const { isNative, isServiceClaude } = route;
 	const hasBudget = Array.isArray(model.supported_reasoning_levels) && model.supported_reasoning_levels.length === 0;
-	const reasoning = isNative
-		? (route.vendorModel?.reasoning ?? (hasBudget || (reference?.reasoning ?? true)))
-		: hasBudget || efforts.some((effort) => effort !== "none");
-	const thinking = isNative ? nativeThinking(route, mapEfforts(efforts)) : buildThinking(efforts);
+	const reasoning =
+		isNative || isServiceClaude
+			? (route.vendorModel?.reasoning ?? (hasBudget || (reference?.reasoning ?? true)))
+			: hasBudget || efforts.some((effort) => effort !== "none");
+	let thinking: ThinkingConfig | undefined;
+	if (isNative) thinking = nativeThinking(route, mapEfforts(efforts));
+	else if (isServiceClaude) thinking = serviceThinking(route, mapEfforts(efforts));
+	else thinking = buildThinking(efforts);
 
 	return {
 		id,
@@ -539,6 +560,7 @@ export function toOmpModel(model: CodexClientModel, context: ModelMappingContext
 		// For services added to CPA, the limit is only a guess. If it's too low, it would cut off long replies, and if
 		// it's too high, the service could refuse the request. Without one, the service uses its own.
 		...(route.api === RESPONSES_API && !route.needsOutputLimit ? { omitMaxOutputTokens: true } : {}),
+		...(isServiceClaude ? { compat: SERVICE_COMPAT } : {}),
 	};
 }
 
@@ -613,31 +635,58 @@ export async function fetchCodexModels(
 export async function fetchModelLimits(
 	limitsUrl: string,
 	apiKey: string,
-	timeoutMs = MODELS_REQUEST_TIMEOUT_MS,
 	signal?: AbortSignal,
 ): Promise<Map<string, ModelLimits>> {
 	const limits = new Map<string, ModelLimits>();
+	for (const model of await fetchDetails(limitsUrl, "models", apiKey, signal)) {
+		if (typeof model.name !== "string") continue;
+		limits.set(model.name.replace(/^models\//, ""), {
+			input: positive(model.inputTokenLimit),
+			output: positive(model.outputTokenLimit),
+		});
+	}
+	return limits;
+}
+
+/**
+ * Who CPA has each model from, which only its usual model list tells: the vendor,
+ * or the name of an OpenAI-compatible service as it is in CPA's settings.
+ *
+ * As with the limits, any failure counts as an empty answer. The protocol is then
+ * chosen by the model's id alone.
+ */
+export async function fetchModelOwners(
+	ownersUrl: string,
+	apiKey: string,
+	signal?: AbortSignal,
+): Promise<Map<string, string>> {
+	const owners = new Map<string, string>();
+	for (const model of await fetchDetails(ownersUrl, "data", apiKey, signal)) {
+		if (typeof model.id === "string" && typeof model.owned_by === "string") owners.set(model.id, model.owned_by);
+	}
+	return owners;
+}
+
+/** The entries of one of CPA's other model lists, or none if it can't be read in time. */
+async function fetchDetails(
+	url: string,
+	field: string,
+	apiKey: string,
+	signal: AbortSignal | undefined,
+): Promise<Record<string, unknown>[]> {
 	try {
-		const timeoutSignal = AbortSignal.timeout(timeoutMs);
-		const response = await fetch(limitsUrl, {
+		const timeoutSignal = AbortSignal.timeout(DETAILS_REQUEST_TIMEOUT_MS);
+		const response = await fetch(url, {
 			headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
 			signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
 		});
-		if (!response.ok) return limits;
-		const models = asRecord(await response.json())?.models;
-		if (!Array.isArray(models)) return limits;
-		for (const entry of models) {
-			const model = asRecord(entry);
-			if (typeof model?.name !== "string") continue;
-			limits.set(model.name.replace(/^models\//, ""), {
-				input: positive(model.inputTokenLimit),
-				output: positive(model.outputTokenLimit),
-			});
-		}
+		if (!response.ok) return [];
+		const entries = asRecord(await response.json())?.[field];
+		if (!Array.isArray(entries)) return [];
+		return entries.map(asRecord).filter((entry) => entry !== undefined);
 	} catch {
-		// CPA without a Gemini list, or no answer in time
+		return [];
 	}
-	return limits;
 }
 
 export interface ResolvedModelsResult {
@@ -911,9 +960,10 @@ export async function loadMappedModels(
 	const effectiveFastMode = typeof timeoutOrFastMode === "boolean" ? timeoutOrFastMode : false;
 	const timeoutMs = typeof timeoutOrFastMode === "number" ? timeoutOrFastMode : MODELS_REQUEST_TIMEOUT_MS;
 	const endpoints = resolveEndpoints(baseUrlInput);
-	const [remoteModels, limits, costCatalog] = await Promise.all([
+	const [remoteModels, limits, owners, costCatalog] = await Promise.all([
 		fetchCodexModels(endpoints.modelsUrl, apiKey, timeoutMs, signal),
-		fetchModelLimits(endpoints.limitsUrl, apiKey, Math.min(timeoutMs, LIMITS_REQUEST_TIMEOUT_MS), signal),
+		fetchModelLimits(endpoints.limitsUrl, apiKey, signal),
+		fetchModelOwners(endpoints.ownersUrl, apiKey, signal),
 		pricingEnabled ? fetchModelsDevCostMap(agentDir, false, signal) : Promise.resolve(undefined),
 	]);
 	const models = remoteModels
@@ -921,6 +971,7 @@ export async function loadMappedModels(
 			toOmpModel(model, {
 				inferenceBaseUrl: endpoints.inferenceBaseUrl,
 				limits,
+				owners,
 				costCatalog,
 				fastMode: effectiveFastMode,
 			}),
